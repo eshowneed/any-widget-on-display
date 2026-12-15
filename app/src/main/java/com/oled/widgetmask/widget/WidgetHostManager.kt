@@ -1,4 +1,4 @@
-﻿package com.oled.widgetmask.widget
+package com.oled.widgetmask.widget
 
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.os.Bundle
 import android.util.SizeF
+import kotlin.math.roundToInt
 
 /**
  * Thin wrapper around [AppWidgetHost] used by both the setup screen and the mask display.
@@ -57,9 +58,24 @@ class WidgetHostManager(context: Context) {
     fun createView(appWidgetId: Int): AppWidgetHostView? {
         val info = getInfo(appWidgetId) ?: return null
         return try {
+            // The host must be listening before a widget view is inflated, otherwise some
+            // providers only supply their app icon / error view instead of their real content.
+            startListening()
+
             val view = host.createView(appContext, appWidgetId, info)
-            // Allow the widget to draw its own background; we keep the host container transparent.
+            // Make sure the view is explicitly associated with this provider. Some platform
+            // versions do this inside createView(), but doing it again is harmless and fixes
+            // ROMs where the remote views are not bound correctly.
+            view.setAppWidget(appWidgetId, info)
+
             view.setPadding(0, 0, 0, 0)
+            view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+
+            val density = appContext.resources.displayMetrics.density
+            val minWidthPx = (info.minWidth.coerceAtLeast(40) * density).roundToInt()
+            val minHeightPx = (info.minHeight.coerceAtLeast(40) * density).roundToInt()
+            view.layoutParams = android.widget.FrameLayout.LayoutParams(minWidthPx, minHeightPx)
+
             view
         } catch (_: Throwable) {
             null
