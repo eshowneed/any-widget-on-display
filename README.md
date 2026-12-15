@@ -1,77 +1,346 @@
-﻿# OLED Widget Mask
+# OLED Widget Mask
 
-A lightweight native Android app (Kotlin + Jetpack Compose) that shows **only one user-selected AppWidget** on a pure pitch-black (`#000000`) fullscreen canvas. On OLED/AMOLED displays, black pixels emit no light, so the unused screen area is effectively turned off at the panel level.
+[![Build Debug APK](https://github.com/eshowneed/oled-widget-mask-debug/actions/workflows/build-apk.yml/badge.svg)](https://github.com/eshowneed/oled-widget-mask-debug/actions/workflows/build-apk.yml)
+
+A lightweight native Android app (Kotlin + Jetpack Compose) that displays **one user-selected Android AppWidget** on a pure pitch-black (<code>#000000</code>) canvas. On OLED/AMOLED panels, black pixels are not powered, so unused screen area is effectively turned off while the widget remains visible.
+
+**Repository:** https://github.com/eshowneed/oled-widget-mask-debug  
+**Latest successful build:** run #3, commit <code>7bd253a</code> — [view run](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622)  
+**APK artifact:** [oled-widget-mask-debug-apk](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622/artifacts/16868764585)
+
+---
+
+## Quick links
+
+| Item | Link |
+| --- | --- |
+| Source code | https://github.com/eshowneed/oled-widget-mask-debug |
+| All Actions runs | https://github.com/eshowneed/oled-widget-mask-debug/actions |
+| Successful build #3 | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622 |
+| Direct APK artifact | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622/artifacts/16868764585 |
+| Workflow file | https://github.com/eshowneed/oled-widget-mask-debug/blob/main/.github/workflows/build-apk.yml |
+
+Artifacts may expire after a period of time. If the direct artifact link no longer works, rerun the workflow and download the fresh artifact.
+
+---
+
+## What the app does
+
+The app is a minimal AppWidget host with two display modes:
+
+1. **Fullscreen mask (recommended):** a dedicated activity renders a solid black canvas, hides status/navigation bars, and shows only the selected widget. This is the mode that gives the best OLED pixel-off effect.
+2. **Overlay mode (optional):** a foreground service draws the same black canvas + widget over other apps using <code>SYSTEM_ALERT_WINDOW</code>. This requires the user-granted “Display over other apps” permission and cannot hide Android system bars.
+
+The app does not force third-party widgets to be black or transparent; it keeps its own host view background transparent so the widget can draw with as few lit pixels as possible.
+
+---
 
 ## Features
 
-- **Widget picker / host**: Integrates `AppWidgetHost` + `AppWidgetManager` to let the user pick any installed widget, allocate/bind a host ID, handle widget configuration activities, and render the hosted `AppWidgetHostView`.
-- **True OLED pixel-off mask**: `MaskActivity` renders a solid `#000000` background and hides status/navigation bars (immersive mode) so only the widget pixels are lit.
-- **Optional overlay mode**: A foreground service (`MaskOverlayService`) can draw the same black mask + widget as a `TYPE_APPLICATION_OVERLAY` window (requires "Display over other apps"). Useful for "over other apps" use; see limitations below.
-- **Burn-in protection**: Subtle periodic pixel-shift (configurable interval/amount) nudges the widget by a few dp in a small bounded pattern.
-- **Low power / minimal work**: No polling loops beyond the slow burn-in timer; no animations; Compose UI only for setup; the mask is a static black canvas.
-- **Simple controls**: Setup screen to pick/remove widget, adjust size/position, toggle pixel shift, preview, and launch mask.
-- **Exit gesture**: Long-press (or double-tap) anywhere on the black mask to exit back to settings. Overlay also posts a notification with a "Hide overlay" action.
+### Widget picker and host
+
+- Uses <code>AppWidgetHost</code>, <code>AppWidgetManager</code>, and <code>AppWidgetHostView</code>.
+- Launches <code>ACTION_APPWIDGET_PICK</code> to select any installed widget.
+- Handles bind permission with <code>ACTION_APPWIDGET_BIND</code>.
+- Handles widget configuration activities with <code>ACTION_APPWIDGET_CONFIGURE</code>.
+- Applies widget size hints including <code>OPTION_APPWIDGET_MIN_WIDTH/HEIGHT</code>, max sizes, and <code>OPTION_APPWIDGET_SIZES</code> for responsive widgets.
+- Persists the selected widget ID, size, offset, burn-in settings, and hint visibility with Preferences DataStore.
+
+### True OLED pixel-off rendering
+
+- Main canvas is pure black: <code>Color(0xFF000000)</code>.
+- Fullscreen immersive mode hides status and navigation bars.
+- System bars are black if they appear transiently.
+- Display cutout mode is set to short edges where supported.
+- The host widget view is transparent; only the widget's own content draws pixels.
+
+### Burn-in protection
+
+- Subtle periodic pixel-shift moves the widget by a few dp.
+- Default: every 90 seconds, 6 dp.
+- Configurable interval: 30–300 seconds.
+- Configurable shift: 2–20 dp.
+- Movement uses a small bounded 4-step pattern to avoid large jumps.
+- Implemented in both fullscreen and overlay modes.
+
+### Low power design
+
+- No network access and no analytics.
+- No continuous animation or background polling.
+- Widget-host listening is started and stopped with UI/service lifecycle.
+- The only recurring work is the slow pixel-shift timer.
+- Minimal Compose UI; static black rendering in the mask view.
+
+### Controls and exits
+
+Setup screen controls:
+
+- Pick / remove widget.
+- Width and height sliders.
+- Horizontal and vertical offset sliders.
+- Reset position.
+- Burn-in enable toggle, interval, and shift amount.
+- Exit-hint toggle.
+- Live preview on black background.
+- Open fullscreen mask.
+- Start overlay mode.
+
+Exit mechanisms:
+
+- Fullscreen mask: long-press or double-tap anywhere; Back also exits the activity.
+- Overlay: long-press or double-tap on the overlay, or use the **Hide overlay** notification action.
+
+---
+
+## Get the APK
+
+### Download the built debug APK
+
+1. Open the [successful GitHub Actions run #3](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622).
+2. Scroll to **Artifacts** and download **oled-widget-mask-debug-apk**, or use the [direct artifact link](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622/artifacts/16868764585).
+3. Unzip the artifact.
+4. The APK is <code>app-debug.apk</code>.
+5. Copy it to your Android device and install it. You will need to allow installation from unknown sources for the file manager, browser, or transfer app you use.
+
+### Rebuild the APK
+
+- Go to https://github.com/eshowneed/oled-widget-mask-debug/actions
+- Select **Build Debug APK**
+- Click **Run workflow**, choose branch <code>main</code>, then run it
+- Wait for the green success status
+- Download the **oled-widget-mask-debug-apk** artifact
+
+The APK is **debug-signed**. It is suitable for testing, not for Play Store distribution.
+
+---
+
+## Build from source
+
+### Requirements
+
+| Item | Version |
+| --- | --- |
+| JDK | 17 |
+| Android SDK platform | 34 |
+| Android build-tools | 34.0.0 |
+| Gradle | 8.7 |
+| Android Gradle Plugin | 8.5.2 |
+| Kotlin | 1.9.24 |
+| Compose Compiler Extension | 1.5.14 |
+| Compose BOM | 2024.06.00 |
+| minSdk | 26 |
+| targetSdk | 34 |
+| compileSdk | 34 |
+
+### Android Studio
+
+1. Clone the repository.
+2. Open it in Android Studio (Hedgehog or newer recommended).
+3. Let Gradle sync and install missing SDK components.
+4. Run **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
+5. Locate the APK at <code>app/build/outputs/apk/debug/app-debug.apk</code>.
+
+### Command line
+
+From the repository root:
+
+~~~bash
+gradle assembleDebug --no-daemon
+~~~
+
+Output:
+
+~~~text
+app/build/outputs/apk/debug/app-debug.apk
+~~~
+
+### GitHub Actions
+
+The workflow at <code>.github/workflows/build-apk.yml</code> builds on every push to <code>main</code> and also supports manual <code>workflow_dispatch</code>. It installs SDK 34/build-tools 34.0.0, sets up JDK 17 and Gradle 8.7, builds with <code>--no-daemon</code>, raises Gradle heap memory for the hosted runner, and uploads the debug APK as an artifact.
+
+---
 
 ## Project structure
 
-```
-app/src/main/java/com/oled/widgetmask/
-  MainActivity.kt                 # Entry point, hosts setup Compose UI
-  SetupScreen.kt                  # Widget picker/bind/config flow + settings + preview
-  MaskActivity.kt                 # Fullscreen immersive black mask + widget render + burn-in shift
-  OledWidgetMaskApp.kt            # Application class
-  ui/theme/Theme.kt               # Dark Compose theme
-  widget/
-    WidgetHostManager.kt          # AppWidgetHost/AppWidgetManager wrapper (allocate/bind/create/update)
-    MaskPrefs.kt                  # DataStore prefs (widget id, size, offsets, burn-in settings)
-  overlay/
-    MaskOverlayService.kt         # Optional overlay-mode foreground service
-app/src/main/AndroidManifest.xml  # Permissions + activity/service declarations
-```
+~~~text
+app/
+  src/main/AndroidManifest.xml
+  src/main/java/com/oled/widgetmask/
+    MainActivity.kt
+    SetupScreen.kt
+    MaskActivity.kt
+    OledWidgetMaskApp.kt
+    ui/theme/Theme.kt
+    widget/
+      WidgetHostManager.kt
+      MaskPrefs.kt
+    overlay/
+      MaskOverlayService.kt
+  src/main/res/
+    values/themes.xml
+    values/strings.xml
+    drawable/ic_launcher_foreground.xml
+    mipmap-anydpi-v26/ic_launcher.xml
+    mipmap-anydpi-v26/ic_launcher_round.xml
+  build.gradle.kts
+  proguard-rules.pro
 
-## How it works
+.github/workflows/build-apk.yml
+build.gradle.kts
+settings.gradle.kts
+gradle.properties
+gradle/wrapper/gradle-wrapper.properties
+README.md
+~~~
 
-1. **Pick**: Setup screen allocates a host widget ID (`AppWidgetHost.allocateAppWidgetId()`), launches `ACTION_APPWIDGET_PICK`.
-2. **Bind**: If the host isn't allowed, launches `ACTION_APPWIDGET_BIND` for system permission. On success, binds via `bindAppWidgetIdIfAllowed`.
-3. **Configure**: If the widget provider declares a configure activity, launches `ACTION_APPWIDGET_CONFIGURE`.
-4. **Host & render**: `WidgetHostManager` creates an `AppWidgetHostView` and applies size options (`updateAppWidgetOptions` / `OPTION_APPWIDGET_SIZES`) so responsive widgets layout correctly.
-5. **Mask**: `MaskActivity` sets a black Compose background (`Color(0xFF000000)`), enables immersive mode (hides system bars), and places the hosted widget view at the configured position. The burn-in loop updates a small dp offset every N seconds.
+---
 
-## Build
+## Technical implementation notes
 
-- Android Studio Hedgehog+ / AGP 8.5, Kotlin 1.9.24, Compose BOM 2024.06.00
-- `minSdk 26`, `targetSdk 34`
+### AppWidgetHost lifecycle
 
-Open the project in Android Studio and run the `app` configuration, or build from CLI:
+- <code>WidgetHostManager</code> wraps <code>AppWidgetHost</code>.
+- <code>startListening()</code> is called when the setup screen, mask activity, or overlay service becomes active.
+- <code>stopListening()</code> is called when the UI/service stops, preventing leaks and avoiding unnecessary widget update traffic.
+- <code>allocateAppWidgetId()</code> and <code>deleteAppWidgetId()</code> manage host-owned IDs.
+- <code>bindAppWidgetIdIfAllowed()</code> is checked before falling back to the system bind flow.
 
-```bash
-./gradlew assembleDebug
-```
+### Rendering
 
-## Required permissions / manifest notes
+- The setup preview and mask both embed <code>AppWidgetHostView</code> through Compose <code>AndroidView</code>.
+- The host view is recreated when the selected widget ID changes.
+- The host view background is forced transparent.
+- The mask canvas remains pure black behind the widget.
 
-- `SYSTEM_ALERT_WINDOW` - only for optional overlay mode ("Display over other apps"). The app prompts the user via `Settings.ACTION_MANAGE_OVERLAY_PERMISSION`.
-- `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE` - required for the overlay foreground service (Android 14+ requires a declared type/property).
-- `POST_NOTIFICATIONS` - for the overlay foreground-service notification on Android 13+ (system will request at runtime when posting on supported setups; the notification is low-importance).
+### Persistence
 
-The fullscreen `MaskActivity` mode does **not** require overlay permission.
+Settings are stored in Preferences DataStore (<code>mask_prefs</code>):
 
-## Android system limitations & notes
+- <code>app_widget_id</code>
+- width/height in dp
+- X/Y offsets in dp
+- burn-in enabled, interval, and shift amount
+- exit-hint visibility
 
-- **True pixel-off depends on the display**: Only OLED/AMOLED panels turn off individual pixels for `#000000`. LCD panels still backlight black pixels.
-- **Widget backgrounds**: The app cannot force a third-party widget to use a transparent/black background. For maximum savings, choose a widget with a dark/transparent theme. The host view background is kept transparent.
-- **System bars**: In `MaskActivity` (an Activity) we hide status/navigation bars using immersive mode; on OLED this means those areas are black/off. In overlay mode, Android does **not** allow an overlay to hide system bars, so bars may remain lit.
-- **Lock screen behavior**: A normal app cannot place arbitrary widget-host views on the secure lock screen. The mask is a regular activity (or overlay) shown while the device is unlocked/in use. `FLAG_KEEP_SCREEN_ON` is used while the mask is visible so the widget remains readable; this trades screen-off savings for visible-widget utility (black pixels still save power on OLED).
-- **Widget updates**: The host must call `startListening()` while visible to receive updates. Both the setup screen and mask activity manage this in their lifecycle. Some widgets rely on launcher-specific host features and may behave slightly differently outside a launcher.
-- **Bind permission**: `ACTION_APPWIDGET_BIND` is a privileged-style flow; the system may show a confirmation dialog. If denied, the widget cannot be hosted.
-- **Power/burn-in trade-off**: Pixel shifting moves lit pixels slightly to reduce static-image retention. The shift is small and slow (default every 90s, 6dp) to remain unobtrusive.
+### Overlay service
+
+<code>MaskOverlayService</code> is a foreground service using <code>TYPE_APPLICATION_OVERLAY</code> on Android 8+ and <code>TYPE_PHONE</code> on older supported versions. It posts a low-importance notification with a **Hide overlay** action. The manifest declares <code>foregroundServiceType="specialUse"</code> with an explanation property for Android 14+.
+
+### Privacy
+
+No <code>INTERNET</code> permission is requested. The app makes no network calls and sends no telemetry.
+
+---
+
+## Permissions
+
+| Permission | Purpose | User flow |
+| --- | --- | --- |
+| <code>SYSTEM_ALERT_WINDOW</code> | Optional overlay mode | App opens <code>Settings.ACTION_MANAGE_OVERLAY_PERMISSION</code>; user must enable “Display over other apps” |
+| <code>FOREGROUND_SERVICE</code> | Required to run overlay service | No runtime prompt; required by Android |
+| <code>FOREGROUND_SERVICE_SPECIAL_USE</code> | Android 14+ foreground service type | Declared in manifest with <code>PROPERTY_SPECIAL_USE_FGS_SUBTYPE</code> |
+| <code>POST_NOTIFICATIONS</code> | Foreground-service notification | Declared; on Android 13+ notification visibility is controlled by the system/user |
+
+The fullscreen mask activity mode does **not** require overlay permission.
+
+---
+
+## Usage
+
+1. Launch **OLED Widget Mask**.
+2. Tap **Pick widget**.
+3. Select a widget. If the system asks for bind permission, approve it.
+4. If the widget has a configuration activity, complete it.
+5. Adjust width, height, and position. Use the preview to check the result.
+6. Enable or adjust burn-in protection if desired.
+7. Tap **Open mask (fullscreen activity)** for the best OLED result.
+8. Long-press or double-tap anywhere on the black screen to return to settings.
+9. Optional: grant “Display over other apps” and tap **Show as overlay**.
+
+For best results, choose a widget that supports a transparent or dark background. The app cannot change a third-party widget's internal theme.
+
+---
+
+## Display modes
+
+| Mode | Requires overlay permission | Hides system bars | Best for OLED pixel-off | Exit |
+| --- | --- | --- | --- | --- |
+| Fullscreen mask activity | No | Yes | Yes | Long-press, double-tap, Back |
+| Overlay service | Yes | No | Partial | Long-press, double-tap, notification action |
+
+Important: an Android overlay cannot reliably hide the status bar or navigation bar. Use the fullscreen activity mode when the goal is to turn off as many pixels as possible.
+
+---
+
+## OLED, burn-in, and power notes
+
+- True per-pixel power-off only works on OLED/AMOLED displays. LCD panels keep the backlight on even for black pixels.
+- A pixel is off only if the final rendered color is actually <code>#000000</code>. The app's canvas is pure black, but the widget may draw its own background and content.
+- The app cannot force an arbitrary widget to be transparent or dark.
+- Pixel shifting reduces the chance of static-image retention/burn-in by moving lit pixels slightly over time. It does not eliminate burn-in risk.
+- The screen is kept on while the mask is visible via <code>FLAG_KEEP_SCREEN_ON</code>, because turning the screen off would hide the widget.
+- Minimal animation and no background polling keep overhead low.
+
+---
+
+## Android system limitations
+
+| Limitation | Impact |
+| --- | --- |
+| Normal apps cannot replace or host widgets on the secure lock screen | This is not a lock-screen replacement. Use it while the device is unlocked/in use. |
+| Overlays cannot hide system bars | Overlay mode may leave status/navigation pixels lit. Use fullscreen activity mode. |
+| Third-party widgets may not have black backgrounds | The host keeps its background transparent, but widget content can light pixels. |
+| Some widgets depend on launcher-specific host features | A few widgets may render differently or incompletely outside a launcher. |
+| Widget binding may require explicit user approval | If bind permission is denied, the widget cannot be hosted. |
+| Some widgets require configuration | The app launches the provider's configure activity and waits for the result. |
+| Foreground service notification is required in overlay mode | Android shows an ongoing notification while the overlay is active. |
+| Debug APK is not production-signed | Fine for testing; not suitable for distribution. |
+
+---
+
+## Troubleshooting
+
+| Problem | What to do |
+| --- | --- |
+| “Pick widget” shows no widgets | Make sure widget-providing apps are installed and updated. |
+| Widget configuration was cancelled | Pick the widget again and complete its setup flow. |
+| Widget does not appear in mask | Reopen settings and confirm a widget is selected; remove/re-pick if needed. |
+| Widget has a bright background | Choose a dark/transparent widget or configure the widget itself if it offers a theme. |
+| Overlay button asks for permission | Enable **Display over other apps** for OLED Widget Mask, then tap again. |
+| Overlay cannot be hidden | Use the **Hide overlay** notification action or long-press/double-tap the overlay. |
+| APK install blocked | Enable install from unknown sources for the app you use to open the APK. |
+| GitHub artifact expired | Rerun the **Build Debug APK** workflow and download the new artifact. |
+| Local Gradle build fails with low memory | Use <code>gradle assembleDebug --no-daemon</code> and ensure <code>org.gradle.jvmargs</code> has at least 2 GB. |
+
+---
 
 ## Manual test checklist
 
-- Install on an OLED device/emulator.
-- Pick a widget (including one that requires configuration) and confirm it renders in preview.
-- Open fullscreen mask: verify background is pure black, system bars hidden, widget visible.
-- Long-press/double-tap to exit.
-- Enable burn-in shift and confirm the widget moves slightly over time.
-- (Optional) Grant overlay permission and start overlay mode; confirm notification + "Hide overlay" action works.
-- Rotate device / change size settings and confirm the widget re-layouts.
+- Install the debug APK on an OLED device.
+- Pick a widget with no configuration screen; confirm preview and mask rendering.
+- Pick a widget with a configuration screen; confirm configure flow completes.
+- Confirm the mask background is pure black and system bars are hidden.
+- Confirm long-press and double-tap exit the mask.
+- Confirm Back exits the mask activity.
+- Adjust size and offsets; reopen mask and confirm the widget position.
+- Enable burn-in shift and confirm the widget moves slightly after the configured interval.
+- Rotate the device and confirm the widget re-layouts.
+- Grant overlay permission and confirm overlay mode starts with a notification.
+- Confirm the notification **Hide overlay** action stops the overlay.
+- Remove the widget and confirm the mask shows the “no widget” message.
+
+---
+
+## CI history notes
+
+The first workflow run failed because <code>android-actions/setup-android@v3</code> attempted to install the deprecated <code>tools</code> package. The workflow was updated to install only the required SDK packages.
+
+The second run failed because the hosted runner stopped the Gradle daemon for garbage-collection thrashing. The workflow was updated to set <code>GRADLE_OPTS</code> with a 2048 MB heap and run Gradle with <code>--no-daemon</code>.
+
+Run #3 succeeded and produced the APK artifact linked above. Current workflow warnings are non-blocking action/runtime deprecation warnings.
+
+---
+
+## License
+
+No license has been specified in this repository. Add a <code>LICENSE</code> file if you want to define reuse terms.
