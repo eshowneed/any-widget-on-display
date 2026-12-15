@@ -145,7 +145,7 @@ private fun MaskScreen(
     }
 
     val totalOffsetX = prefs.offsetXDp + if (prefs.burnInEnabled) burnInDx else 0f
-    val totalOffsetY = prefs.offsetDp + if (prefs.burnInEnabled) burnInDy else 0f
+    val totalOffsetY = prefs.offsetYDp + if (prefs.burnInEnabled) burnInDy else 0f
 
     // Pure black canvas. This is the key to OLED pixel-off.
     Box(
