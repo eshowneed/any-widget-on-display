@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flappy Plane</title>
+  <style>
+    :root {
+      --sky-top: #7fd3ff;
+      --sky-bottom: #dff6ff;
+      --ui: #14324a;
+      --accent: #ffb703;
+      --danger: #e63946;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(180deg, #c9f1ff 0%, #eefaff 100%);
+      color: var(--ui);
+      user-select: none;
+    }
+    .wrap {
+      width: min(94vw, 520px);
+      text-align: center;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 28px;
+      letter-spacing: 0.5px;
+    }
+    p.hint {
+      margin: 0 0 12px;
+      font-size: 14px;
+      color: #35566e;
+    }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      border: 4px solid #1f4f6f;
+      border-radius: 14px;
+      box-shadow: 0 10px 30px rgba(20, 50, 74, 0.18);
+      background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .footer {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #4a6578;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Flappy Plane</h1>
+    <p class="hint">Press Space, click, or tap to fly. Avoid the towers.</p>
+    <canvas id="game" width="480" height="720" aria-label="Flappy Plane game" role="img"></canvas>
+    <div class="footer">Tip: On Windows, just double-click this file to play.</div>
+  </div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width;
+      const H = canvas.height;
+
+      // Game tuning
+      const GRAVITY = 0.42;
+      const BOOST = -7.8;
+      const MAX_FALL = 10;
+      const PLANE_X = 120;
+      const PLANE_W = 54;
+      const PLANE_H = 28;
+      const TOWER_W = 78;
+      const GAP = 170;
+      const TOWER_SPEED = 2.8;
+      const SPAWN_EVERY = 95; // frames
+      const GROUND_H = 70;
+
+      let state = 'start'; // start | playing | over
+      let frame = 0;
+      let score = 0;
+      let best = Number(localStorage.getItem('flappyPlaneBest') || 0);
+      let towers = [];
+      let clouds = [];
+      let particles = [];
+
+      const plane = {
+        x: PLANE_X,
+        y: H * 0.45,
+        vy: 0,
+        rot: 0
+      };
+
+      function reset() {
+        state = 'start';
+        frame = 0;
+        score = 0;
+        towers = [];
+        particles = [];
+        plane.y = H * 0.45;
+        plane.vy = 0;
+        plane.rot = 0;
+        spawnClouds(true);
+      }
+
+      function spawnClouds(initial) {
+        if (initial) clouds = [];
+        const count = initial ? 6 : 1;
+        for (let i = 0; i < count; i++) {
+          clouds.push({
+            x: initial ? Math.random() * W : W + 80,
+            y: 40 + Math.random() * (H - GROUND_H - 220),
+            r: 18 + Math.random() * 22,
+            speed: 0.3 + Math.random() * 0.5
+          });
+        }
+      }
+
+      function spawnTower() {
+        const margin = 70;
+        const minTop = margin;
+        const maxTop = H - GROUND_H - margin - GAP;
+        const topH = Math.floor(minTop + Math.random() * (maxTop - minTop));
+        towers.push({
+          x: W + 20,
+          top: topH,
+          passed: false
+        });
+      }
+
+      function flap() {
+        if (state === 'start') {
+          state = 'playing';
+          plane.vy = BOOST;
+          spawnPuff();
+        } else if (state === 'playing') {
+          plane.vy = BOOST;
+          spawnPuff();
+        } else if (state === 'over') {
+          reset();
+          state = 'playing';
+          plane.vy = BOOST;
+        }
+      }
+
+      function spawnPuff() {
+        for (let i = 0; i < 5; i++) {
+          particles.push({
+            x: plane.x - 10,
+            y: plane.y + 6 + (Math.random() - 0.5) * 10,
+            vx: -1.5 - Math.random() * 2,
+            vy: (Math.random() - 0.5) * 1.2,
+            life: 22 + Math.random() * 10,
+            r: 2 + Math.random() * 2.5
+          });
+        }
+      }
+
+      function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+        return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+      }
+
+      function update() {
+        frame++;
+
+        // Clouds always drift
+        for (const c of clouds) c.x -= c.speed;
+        clouds = clouds.filter(c => c.x + c.r * 3 > -20);
+        if (frame % 120 === 0) spawnClouds(false);
+
+        // Particles
+        for (const p of particles) {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.life -= 1;
+        }
+        particles = particles.filter(p => p.life > 0);
+
+        if (state === 'start') {
+          // Gentle hover
+          plane.y = H * 0.45 + Math.sin(frame * 0.05) * 8;
+          plane.rot = Math.sin(frame * 0.05) * 0.05;
+          return;
+        }
+
+        if (state === 'playing') {
+          plane.vy += GRAVITY;
+          if (plane.vy > MAX_FALL) plane.vy = MAX_FALL;
+          plane.y += plane.vy;
+          plane.rot = Math.max(-0.45, Math.min(0.8, plane.vy * 0.06));
+
+          if (frame % SPAWN_EVERY === 0) spawnTower();
+          for (const t of towers) {
+            t.x -= TOWER_SPEED;
+            if (!t.passed && t.x + TOWER_W < plane.x) {
+              t.passed = true;
+              score++;
+              if (score > best) {
+                best = score;
+                localStorage.setItem('flappyPlaneBest', String(best));
+              }
+            }
+          }
+          towers = towers.filter(t => t.x + TOWER_W > -40);
+
+          // Collisions
+          const px = plane.x - PLANE_W / 2;
+          const py = plane.y - PLANE_H / 2;
+          // Ground / ceiling
+          if (py <= 0 || py + PLANE_H >= H - GROUND_H) {
+            gameOver();
+            return;
+          }
+          // Towers
+          for (const t of towers) {
+            const topRect = { x: t.x, y: 0, w: TOWER_W, h: t.top };
+            const botY = t.top + GAP;
+            const botRect = { x: t.x, y: botY, w: TOWER_W, h: H - GROUND_H - botY };
+            if (
+              rectsOverlap(px, py, PLANE_W, PLANE_H, topRect.x, topRect.y, topRect.w, topRect.h) ||
+              rectsOverlap(px, py, PLANE_W, PLANE_H, botRect.x, botRect.y, botRect.w, botRect.h)
+            ) {
+              gameOver();
+              return;
+            }
+          }
+        }
+
+        if (state === 'over') {
+          // Let plane fall to ground for effect
+          if (plane.y < H - GROUND_H - PLANE_H / 2) {
+            plane.vy += GRAVITY;
+            plane.y += plane.vy;
+            plane.rot = Math.min(1.1, plane.rot + 0.03);
+            if (plane.y > H - GROUND_H - PLANE_H / 2) {
+              plane.y = H - GROUND_H - PLANE_H / 2;
+              plane.vy = 0;
+            }
+          }
+        }
+      }
+
+      function gameOver() {
+        state = 'over';
+      }
+
+      function drawBackground() {
+        // Sky gradient
+        const g = ctx.createLinearGradient(0, 0, 0, H);
+        g.addColorStop(0, '#7ed8ff');
+        g.addColorStop(0.7, '#d9f4ff');
+        g.addColorStop(1, '#eaf9ff');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, H);
+
+        // Sun
+        ctx.beginPath();
+        ctx.arc(W - 80, 90, 34, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffe082';
+        ctx.fill();
+
+        // Clouds
+        for (const c of clouds) drawCloud(c.x, c.y, c.r);
+
+        // Distant hills
+        ctx.fillStyle = '#b9dfc7';
+        ctx.beginPath();
+        ctx.moveTo(0, H - GROUND_H - 40);
+        ctx.quadraticCurveTo(80, H - GROUND_H - 110, 180, H - GROUND_H - 45);
+        ctx.quadraticCurveTo(280, H - GROUND_H - 120, 390, H - GROUND_H - 50);
+        ctx.quadraticCurveTo(450, H - GROUND_H - 80, W, H - GROUND_H - 55);
+        ctx.lineTo(W, H - GROUND_H);
+        ctx.lineTo(0, H - GROUND_H);
+        ctx.closePath();
+        ctx.fill();
+
+        // Ground
+        ctx.fillStyle = '#7ab36a';
+        ctx.fillRect(0, H - GROUND_H, W, GROUND_H);
+        ctx.fillStyle = '#5e9a52';
+        ctx.fillRect(0, H - GROUND_H, W, 10);
+        // Ground stripes
+        ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+        ctx.lineWidth = 2;
+        for (let i = -((frame * 2) % 40); i < W + 40; i += 40) {
+          ctx.beginPath();
+          ctx.moveTo(i, H - GROUND_H + 18);
+          ctx.lineTo(i - 18, H);
+          ctx.stroke();
+        }
+      }
+
+      function drawCloud(x, y, r) {
+        ctx.fillStyle = 'rgba(255,255,255,0.88)';
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.arc(x + r * 0.9, y + 4, r * 0.75, 0, Math.PI * 2);
+        ctx.arc(x - r * 0.9, y + 6, r * 0.7, 0, Math.PI * 2);
+        ctx.arc(x + r * 1.7, y + 8, r * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      function drawTower(t) {
+        const x = t.x;
+        const topH = t.top;
+        const botY = t.top + GAP;
+        const botH = H - GROUND_H - botY;
+
+        // Top tower (hangs down)
+        drawTowerSegment(x, 0, TOWER_W, topH, true);
+        // Bottom tower
+        drawTowerSegment(x, botY, TOWER_W, botH, false);
+      }
+
+      function drawTowerSegment(x, y, w, h, flip) {
+        if (h <= 0) return;
+        // Body
+        const bodyGrad = ctx.createLinearGradient(x, 0, x + w, 0);
+        bodyGrad.addColorStop(0, '#8a8f96');
+        bodyGrad.addColorStop(0.5, '#c7ccd1');
+        bodyGrad.addColorStop(1, '#7d838a');
+        ctx.fillStyle = bodyGrad;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = '#5a6168';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, w, h);
+
+        // Windows
+        ctx.fillStyle = 'rgba(255, 236, 150, 0.75)';
+        const padX = 10;
+        const padY = 12;
+        const winW = 12;
+        const winH = 14;
+        for (let wy = y + padY; wy + winH < y + h - 10; wy += 26) {
+          for (let wx = x + padX; wx + winW < x + w - padX; wx += 22) {
+            // Leave some windows dark for variety
+            const on = ((Math.floor(wx) + Math.floor(wy)) % 3) !== 0;
+            ctx.fillStyle = on ? 'rgba(255, 243, 170, 0.85)' : 'rgba(70, 90, 110, 0.45)';
+            ctx.fillRect(wx, wy, winW, winH);
+          }
+        }
+
+        // Cap near the gap
+        const capH = 16;
+        const capW = w + 10;
+        const capX = x - 5;
+        ctx.fillStyle = '#6f767d';
+        if (flip) {
+          // Cap at bottom of top segment
+          ctx.fillRect(capX, y + h - capH, capW, capH);
+          ctx.strokeRect(capX, y + h - capH, capW, capH);
+        } else {
+          // Cap at top of bottom segment
+          ctx.fillRect(capX, y, capW, capH);
+          ctx.strokeRect(capX, y, capW, capH);
+        }
+      }
+
+      function drawPlane() {
+        ctx.save();
+        ctx.translate(plane.x, plane.y);
+        ctx.rotate(plane.rot);
+
+        // Shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.08)';
+        ctx.beginPath();
+        ctx.ellipse(2, 16, 26, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Fuselage
+        ctx.fillStyle = '#f4f7fb';
+        roundRect(-26, -10, 52, 20, 10);
+        ctx.fill();
+        ctx.strokeStyle = '#7a8a99';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Nose
+        ctx.fillStyle = '#e63946';
+        ctx.beginPath();
+        ctx.moveTo(26, -6);
+        ctx.quadraticCurveTo(38, 0, 26, 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cockpit window
+        ctx.fillStyle = '#7fd3ff';
+        ctx.beginPath();
+        ctx.ellipse(10, -3, 9, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#5aa7cc';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Wing
+        ctx.fillStyle = '#3a86c8';
+        ctx.beginPath();
+        ctx.moveTo(-4, 2);
+        ctx.lineTo(16, 2);
+        ctx.lineTo(-2, 16);
+        ctx.lineTo(-14, 14);
+        ctx.closePath();
+        ctx.fill();
+
+        // Top wing detail
+        ctx.fillStyle = '#2f74ad';
+        ctx.beginPath();
+        ctx.moveTo(-6, -8);
+        ctx.lineTo(10, -8);
+        ctx.lineTo(2, -18);
+        ctx.lineTo(-10, -16);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tail
+        ctx.fillStyle = '#e63946';
+        ctx.beginPath();
+        ctx.moveTo(-22, -6);
+        ctx.lineTo(-12, -6);
+        ctx.lineTo(-18, -20);
+        ctx.lineTo(-30, -18);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tail fin side
+        ctx.fillStyle = '#d62839';
+        ctx.beginPath();
+        ctx.moveTo(-26, 2);
+        ctx.lineTo(-14, 2);
+        ctx.lineTo(-20, 10);
+        ctx.lineTo(-30, 8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Stripe
+        ctx.strokeStyle = '#ffb703';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-18, 3);
+        ctx.lineTo(10, 3);
+        ctx.stroke();
+
+        // Propeller (spinning when playing/start)
+        const propSpeed = state === 'over' ? 0.02 : 0.5;
+        const propAngle = frame * propSpeed;
+        ctx.save();
+        ctx.translate(34, 0);
+        ctx.rotate(propAngle);
+        ctx.fillStyle = '#cfd8e3';
+        ctx.fillRect(-2, -12, 4, 24);
+        ctx.fillStyle = '#9aa8b5';
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      function roundRect(x, y, w, h, r) {
+        const rr = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + rr, y);
+        ctx.arcTo(x + w, y, x + w, y + h, rr);
+        ctx.arcTo(x + w, y + h, x, y + h, rr);
+        ctx.arcTo(x, y + h, x, y, rr);
+        ctx.arcTo(x, y, x + w, y, rr);
+        ctx.closePath();
+      }
+
+      function drawParticles() {
+        for (const p of particles) {
+          ctx.globalAlpha = Math.max(0, p.life / 30);
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function drawScore() {
+        ctx.fillStyle = 'rgba(20,50,74,0.12)';
+        ctx.fillRect(W / 2 - 70, 18, 140, 58);
+        ctx.strokeStyle = 'rgba(20,50,74,0.1)';
+        ctx.strokeRect(W / 2 - 70, 18, 140, 58);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#14324a';
+        ctx.font = 'bold 36px Segoe UI, Arial';
+        ctx.fillText(String(score), W / 2, 58);
+        ctx.font = '13px Segoe UI, Arial';
+        ctx.fillStyle = '#3f5f75';
+        ctx.fillText('BEST: ' + best, W / 2, 74);
+      }
+
+      function drawMessage(title, subtitle, subtitle2) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+        ctx.fillRect(0, 0, W, H);
+
+        const boxW = 340;
+        const boxH = 170;
+        const boxX = (W - boxW) / 2;
+        const boxY = H * 0.33;
+        ctx.fillStyle = 'rgba(255,255,255,0.94)';
+        roundRect(boxX, boxY, boxW, boxH, 16);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(20,50,74,0.15)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#14324a';
+        ctx.font = 'bold 34px Segoe UI, Arial';
+        ctx.fillText(title, W / 2, boxY + 58);
+
+        ctx.font = '18px Segoe UI, Arial';
+        ctx.fillStyle = '#35566e';
+        ctx.fillText(subtitle, W / 2, boxY + 96);
+
+        if (subtitle2) {
+          ctx.font = '15px Segoe UI, Arial';
+          ctx.fillStyle = '#56778d';
+          ctx.fillText(subtitle2, W / 2, boxY + 130);
+        }
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, W, H);
+        drawBackground();
+        for (const t of towers) drawTower(t);
+        drawParticles();
+        drawPlane();
+        drawScore();
+
+        if (state === 'start') {
+          drawMessage('FLAPPY PLANE', 'Click or press Space to start', 'Keep the plane in the air!');
+        } else if (state === 'over') {
+          drawMessage('GAME OVER', 'Score: ' + score + '   Best: ' + best, 'Click or press Space to restart');
+        }
+      }
+
+      function loop() {
+        update();
+        draw();
+        requestAnimationFrame(loop);
+      }
+
+      // Input
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' || e.code === 'ArrowUp') {
+          e.preventDefault();
+          flap();
+        }
+        if (e.code === 'Enter' && state === 'over') {
+          reset();
+          state = 'playing';
+          plane.vy = BOOST;
+        }
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        flap();
+      });
+
+      // Prevent page scrolling on space when focused
+      window.addEventListener('mousedown', () => window.focus());
+
+      reset();
+      loop();
+    })();
+  </script>
+</body>
+</html>
