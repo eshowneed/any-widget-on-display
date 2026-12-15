@@ -1,8 +1,7 @@
-﻿package com.oled.widgetmask
+package com.oled.widgetmask
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -61,6 +60,7 @@ import com.oled.widgetmask.overlay.MaskOverlayService
 import com.oled.widgetmask.widget.MaskPrefs
 import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.WidgetHostManager
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -81,35 +81,53 @@ fun SetupScreen(activity: Activity) {
         onDispose { hostManager.stopListening() }
     }
 
-    // Helper to finish binding/configuration for a picked widget.
+    // Save a picked widget and show immediate feedback.
     fun finalizeWidget(appWidgetId: Int) {
         val info = hostManager.getInfo(appWidgetId)
         if (info == null) {
-            status = "Widget not found (was it uninstalled?)."
+            status = "Widget not found. Please pick it again."
+            Toast.makeText(context, status, Toast.LENGTH_SHORT).show()
+            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
             return
         }
+        pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
         scope.launch {
             MaskPrefsRepo.setWidgetId(context, appWidgetId)
-            // Seed size from widget's min size if we haven't customized much.
+
+            // Seed size from the widget's minimum size on first selection.
             val density = context.resources.displayMetrics.density
             val minWdp = ((info.minWidth / density).roundToInt()).coerceAtLeast(120)
             val minHdp = ((info.minHeight / density).roundToInt()).coerceAtLeast(80)
             if (prefs.widthDp == 240 && prefs.heightDp == 120) {
                 MaskPrefsRepo.setSize(context, minWdp.coerceAtLeast(160), minHdp.coerceAtLeast(100))
             }
-            status = "Selected: ${info.loadLabel(context.packageManager)}"
+
+            val label = info.loadLabel(context.packageManager).toString()
+            status = "Selected: $label"
+            Toast.makeText(context, status, Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Configure-widget launcher (some widgets require a config activity after binding).
+    // Configure-widget launcher. Some widgets need a config activity before they render.
     val configureLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val id = pendingWidgetId
+        val returnedId = result.data?.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        val id = if (returnedId != AppWidgetManager.INVALID_APPWIDGET_ID) returnedId else pendingWidgetId
+
+        if (returnedId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+            pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+            returnedId != pendingWidgetId
+        ) {
+            hostManager.deleteId(pendingWidgetId)
+        }
+
         if (result.resultCode == Activity.RESULT_OK && id != AppWidgetManager.INVALID_APPWIDGET_ID) {
             finalizeWidget(id)
         } else {
-            // User cancelled config; clean up the allocated id.
             if (id != AppWidgetManager.INVALID_APPWIDGET_ID) hostManager.deleteId(id)
             status = "Widget configuration cancelled."
         }
@@ -126,68 +144,57 @@ fun SetupScreen(activity: Activity) {
             }
             configureLauncher.launch(intent)
         } else {
-            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
             finalizeWidget(appWidgetId)
         }
     }
 
-    // Bind-widget permission launcher (system dialog for ACTION_APPWIDGET_BIND).
-    val bindLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val id = pendingWidgetId
-        if (result.resultCode == Activity.RESULT_OK && id != AppWidgetManager.INVALID_APPWIDGET_ID) {
-            maybeConfigureOrFinalize(id)
-        } else {
-            if (id != AppWidgetManager.INVALID_APPWIDGET_ID) hostManager.deleteId(id)
-            status = "Widget bind not granted."
-        }
-        // pendingWidgetId cleared by configure/finalize path or here on failure
-        if (result.resultCode != Activity.RESULT_OK) pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-    }
-
     // Pick-widget launcher.
+    //
+    // The system picker returns the allocated appWidgetId in its result Intent. It also binds
+    // that id to the chosen provider. We must NOT run ACTION_APPWIDGET_BIND again here: on some
+    // devices that second bind flow fails and makes the selection look like it never happened.
     val pickLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val data = result.data
-        val appWidgetId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-            ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        val returnedId = result.data?.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        val allocatedId = pendingWidgetId
+        val appWidgetId = if (returnedId != AppWidgetManager.INVALID_APPWIDGET_ID) returnedId else allocatedId
+
         if (result.resultCode != Activity.RESULT_OK || appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            // If we allocated an id earlier, delete it.
-            if (pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                hostManager.deleteId(pendingWidgetId)
-                pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-            }
+            if (allocatedId != AppWidgetManager.INVALID_APPWIDGET_ID) hostManager.deleteId(allocatedId)
+            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
             status = "Widget selection cancelled."
             return@rememberLauncherForActivityResult
         }
 
-        // If the picker returned a different id than the one we allocated, clean up ours.
-        if (pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && pendingWidgetId != appWidgetId) {
-            hostManager.deleteId(pendingWidgetId)
+        // Clean up a stale id if a picker/ROM returned a different one.
+        if (allocatedId != AppWidgetManager.INVALID_APPWIDGET_ID && allocatedId != appWidgetId) {
+            hostManager.deleteId(allocatedId)
         }
 
-        val info = hostManager.getInfo(appWidgetId)
-        if (info == null) {
-            hostManager.deleteId(appWidgetId)
-            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-            status = "Could not read widget info."
+        pendingWidgetId = appWidgetId
+        status = "Widget selected; loading..."
+        hostManager.startListening()
+
+        if (hostManager.getInfo(appWidgetId) == null) {
+            // Some providers need a moment to appear after the picker binds the id.
+            scope.launch {
+                delay(300)
+                if (hostManager.getInfo(appWidgetId) == null) {
+                    hostManager.deleteId(appWidgetId)
+                    pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+                    status = "Could not read widget info. Please pick it again."
+                } else {
+                    maybeConfigureOrFinalize(appWidgetId)
+                }
+            }
             return@rememberLauncherForActivityResult
         }
 
-        val canBind = hostManager.appWidgetManager.bindAppWidgetIdIfAllowed(appWidgetId, info.provider)
-        if (canBind) {
-            maybeConfigureOrFinalize(appWidgetId)
-        } else {
-            // Ask the system to grant bind permission for this specific provider/id.
-            pendingWidgetId = appWidgetId
-            val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider as ComponentName)
-            }
-            bindLauncher.launch(bindIntent)
-        }
+        maybeConfigureOrFinalize(appWidgetId)
     }
 
     fun launchPicker() {
@@ -195,13 +202,25 @@ fun SetupScreen(activity: Activity) {
         pendingWidgetId = newId
         val pickIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_PICK).apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, newId)
-            // We don't add custom extras; plain picker is the most compatible path.
+            // Some OEM picker implementations expect these extras to be present (even empty).
+            putParcelableArrayListExtra(
+                AppWidgetManager.EXTRA_CUSTOM_INFO,
+                arrayListOf<android.appwidget.AppWidgetProviderInfo>()
+            )
+            putParcelableArrayListExtra(
+                AppWidgetManager.EXTRA_CUSTOM_EXTRAS,
+                arrayListOf<android.os.Bundle>()
+            )
         }
         pickLauncher.launch(pickIntent)
     }
 
     val selectedInfo = remember(prefs.appWidgetId) {
-        if (prefs.appWidgetId != -1) hostManager.getInfo(prefs.appWidgetId) else null
+        if (prefs.appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            hostManager.getInfo(prefs.appWidgetId)
+        } else {
+            null
+        }
     }
 
     LaunchedEffect(selectedInfo?.provider) {
@@ -249,7 +268,7 @@ fun SetupScreen(activity: Activity) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = { launchPicker() }) { Text("Pick widget") }
-                        if (prefs.appWidgetId != -1) {
+                        if (prefs.appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                             OutlinedButton(onClick = {
                                 val old = prefs.appWidgetId
                                 scope.launch { MaskPrefsRepo.clearWidget(context) }
@@ -330,7 +349,7 @@ fun SetupScreen(activity: Activity) {
             }
 
             // Preview
-            if (prefs.appWidgetId != -1) {
+            if (prefs.appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121212))) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Preview (true black background)", fontWeight = FontWeight.SemiBold)
@@ -357,7 +376,7 @@ fun SetupScreen(activity: Activity) {
                     Text("Display mode", fontWeight = FontWeight.SemiBold)
                     Button(
                         onClick = {
-                            if (prefs.appWidgetId == -1) {
+                            if (prefs.appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
                                 Toast.makeText(context, "Pick a widget first", Toast.LENGTH_SHORT).show()
                             } else {
                                 context.startActivity(Intent(context, MaskActivity::class.java))
@@ -368,7 +387,7 @@ fun SetupScreen(activity: Activity) {
 
                     OutlinedButton(
                         onClick = {
-                            if (prefs.appWidgetId == -1) {
+                            if (prefs.appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
                                 Toast.makeText(context, "Pick a widget first", Toast.LENGTH_SHORT).show()
                                 return@OutlinedButton
                             }
@@ -435,6 +454,7 @@ private fun WidgetPreview(hostManager: WidgetHostManager, prefs: MaskPrefs) {
                 if (view is android.appwidget.AppWidgetHostView) {
                     hostManager.updateSize(view, prefs.widthDp, prefs.heightDp)
                     view.layoutParams = android.widget.FrameLayout.LayoutParams(widthPx, heightPx)
+                    view.requestLayout()
                 }
             },
             modifier = Modifier.size(
