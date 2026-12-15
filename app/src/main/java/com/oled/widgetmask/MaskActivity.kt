@@ -1,4 +1,4 @@
-﻿package com.oled.widgetmask
+package com.oled.widgetmask
 
 import android.appwidget.AppWidgetHostView
 import android.os.Build
@@ -131,7 +131,6 @@ private fun MaskScreen(
         2 -> shiftDp
         else -> 0f
     }
-
     LaunchedEffect(prefs.burnInEnabled, prefs.burnInIntervalSeconds, prefs.burnInShiftDp) {
         if (!prefs.burnInEnabled) {
             shiftStep = 0
@@ -146,7 +145,7 @@ private fun MaskScreen(
     }
 
     val totalOffsetX = prefs.offsetXDp + if (prefs.burnInEnabled) burnInDx else 0f
-    val totalOffsetY = prefs.offsetYDp + if (prefs.burnInEnabled) burnInDy else 0f
+    val totalOffsetY = prefs.offsetDp + if (prefs.burnInEnabled) burnInDy else 0f
 
     // Pure black canvas. This is the key to OLED pixel-off.
     Box(
@@ -158,7 +157,7 @@ private fun MaskScreen(
                 detectTapGestures(
                     onLongPress = { onExit() },
                     onDoubleTap = { onExit() } // secondary exit gesture for convenience
-                )
+               )
             },
         contentAlignment = Alignment.Center
     ) {
@@ -196,6 +195,8 @@ private fun MaskScreen(
                                 view.layoutParams = android.widget.FrameLayout.LayoutParams(widthPx, heightPx)
                                 // Keep the host view background transparent so only widget content draws.
                                 view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                view.setPadding(0, 0, 0, 0)
+                                view.requestLayout()
                             }
                         },
                         modifier = Modifier.fillMaxSize()
