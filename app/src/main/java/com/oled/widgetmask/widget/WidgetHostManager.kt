@@ -55,6 +55,14 @@ class WidgetHostManager(context: Context) {
     fun getInfo(appWidgetId: Int): AppWidgetProviderInfo? =
         appWidgetManager.getAppWidgetInfo(appWidgetId)
 
+    fun installedProviders(): List<AppWidgetProviderInfo> =
+        try {
+            appWidgetManager.installedProviders ?: emptyList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
+
     fun createView(appWidgetId: Int): AppWidgetHostView? {
         val info = getInfo(appWidgetId) ?: return null
         return try {
@@ -119,3 +127,4 @@ class WidgetHostManager(context: Context) {
         }
     }
 }
+
