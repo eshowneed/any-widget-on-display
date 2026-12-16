@@ -2,6 +2,7 @@ package com.oled.widgetmask
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -9,7 +10,9 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,13 +21,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -51,11 +59,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.drawable.toBitmap
 import com.oled.widgetmask.overlay.MaskOverlayService
 import com.oled.widgetmask.widget.MaskPrefs
 import com.oled.widgetmask.widget.MaskPrefsRepo
@@ -74,6 +86,8 @@ fun SetupScreen(activity: Activity) {
 
     var pendingWidgetId by remember { mutableIntStateOf(AppWidgetManager.INVALID_APPWIDGET_ID) }
     var status by remember { mutableStateOf("No widget selected") }
+    var showPicker by remember { mutableStateOf(false) }
+    var expandedPackage by remember { mutableStateOf<String?>(null) }
 
     // Lifecycle: start/stop widget host listening with the setup screen.
     DisposableEffect(Unit) {
@@ -148,71 +162,56 @@ fun SetupScreen(activity: Activity) {
         }
     }
 
-    // Pick-widget launcher.
-    //
-    // The system picker returns the allocated appWidgetId in its result Intent. It also binds
-    // that id to the chosen provider. We must NOT run ACTION_APPWIDGET_BIND again here: on some
-    // devices that second bind flow fails and makes the selection look like it never happened.
-    val pickLauncher = rememberLauncherForActivityResult(
+    // Some OEMs require an explicit bind permission grant via this system dialog.
+    val bindLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val returnedId = result.data?.getIntExtra(
-            AppWidgetManager.EXTRA_APPWIDGET_ID,
-            AppWidgetManager.INVALID_APPWIDGET_ID
-        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        val allocatedId = pendingWidgetId
-        val appWidgetId = if (returnedId != AppWidgetManager.INVALID_APPWIDGET_ID) returnedId else allocatedId
-
-        if (result.resultCode != Activity.RESULT_OK || appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            if (allocatedId != AppWidgetManager.INVALID_APPWIDGET_ID) hostManager.deleteId(allocatedId)
-            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-            status = "Widget selection cancelled."
-            return@rememberLauncherForActivityResult
-        }
-
-        // Clean up a stale id if a picker/ROM returned a different one.
-        if (allocatedId != AppWidgetManager.INVALID_APPWIDGET_ID && allocatedId != appWidgetId) {
-            hostManager.deleteId(allocatedId)
-        }
-
-        pendingWidgetId = appWidgetId
-        status = "Widget selected; loading..."
-        hostManager.startListening()
-
-        if (hostManager.getInfo(appWidgetId) == null) {
-            // Some providers need a moment to appear after the picker binds the id.
-            scope.launch {
-                delay(300)
-                if (hostManager.getInfo(appWidgetId) == null) {
-                    hostManager.deleteId(appWidgetId)
-                    pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-                    status = "Could not read widget info. Please pick it again."
-                } else {
-                    maybeConfigureOrFinalize(appWidgetId)
-                }
+        val id = pendingWidgetId
+        if (result.resultCode == Activity.RESULT_OK && id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            val info = hostManager.getInfo(id)
+            if (info != null) maybeConfigureOrFinalize(id) else {
+                status = "Could not bind widget. Please try again."
+                hostManager.deleteId(id)
+                pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
             }
-            return@rememberLauncherForActivityResult
+        } else {
+            if (id != AppWidgetManager.INVALID_APPWIDGET_ID) hostManager.deleteId(id)
+            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+            status = "Widget bind not allowed."
         }
-
-        maybeConfigureOrFinalize(appWidgetId)
     }
 
-    fun launchPicker() {
+    fun pickProvider(provider: AppWidgetProviderInfo) {
+        showPicker = false
         val newId = hostManager.allocateId()
         pendingWidgetId = newId
-        val pickIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_PICK).apply {
-            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, newId)
-            // Some OEM picker implementations expect these extras to be present (even empty).
-            putParcelableArrayListExtra(
-                AppWidgetManager.EXTRA_CUSTOM_INFO,
-                arrayListOf<android.appwidget.AppWidgetProviderInfo>()
-            )
-            putParcelableArrayListExtra(
-                AppWidgetManager.EXTRA_CUSTOM_EXTRAS,
-                arrayListOf<android.os.Bundle>()
-            )
+        val bound = try {
+            hostManager.appWidgetManager.bindAppWidgetIdIfAllowed(newId, provider.provider)
+        } catch (_: Throwable) {
+            false
         }
-        pickLauncher.launch(pickIntent)
+        if (bound) {
+            status = "Widget selected; loading..."
+            hostManager.startListening()
+            scope.launch {
+                // Give the provider a moment to publish its info after binding.
+                delay(150)
+                if (hostManager.getInfo(newId) == null) {
+                    hostManager.deleteId(newId)
+                    pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+                    status = "Could not read widget info. Please try again."
+                } else {
+                    maybeConfigureOrFinalize(newId)
+                }
+            }
+        } else {
+            // Ask the system to grant bind permission for this specific widget.
+            val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, newId)
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
+            }
+            bindLauncher.launch(intent)
+        }
     }
 
     val selectedInfo = remember(prefs.appWidgetId) {
@@ -229,6 +228,16 @@ fun SetupScreen(activity: Activity) {
         } else {
             "No widget selected"
         }
+    }
+
+    if (showPicker) {
+        WidgetPickerDialog(
+            hostManager = hostManager,
+            expandedPackage = expandedPackage,
+            onExpandedPackageChange = { expandedPackage = it },
+            onPick = { pickProvider(it) },
+            onDismiss = { showPicker = false }
+        )
     }
 
     Scaffold(
@@ -267,7 +276,7 @@ fun SetupScreen(activity: Activity) {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { launchPicker() }) { Text("Pick widget") }
+                        Button(onClick = { showPicker = true }) { Text("Pick widget") }
                         if (prefs.appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                             OutlinedButton(onClick = {
                                 val old = prefs.appWidgetId
@@ -432,6 +441,152 @@ fun SetupScreen(activity: Activity) {
 }
 
 @Composable
+private fun WidgetPickerDialog(
+    hostManager: WidgetHostManager,
+    expandedPackage: String?,
+    onExpandedPackageChange: (String?) -> Unit,
+    onPick: (AppWidgetProviderInfo) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val pm = context.packageManager
+    val providers = remember { hostManager.installedProviders().sortedBy { runCatching { it.loadLabel(pm).toString().lowercase() }.getOrDefault(it.provider.className.lowercase()) } }
+    val groups = remember(providers) { providers.groupBy { it.provider.packageName } }
+    val appNames = remember(groups) {
+        groups.mapValues { (pkg, list) ->
+            try { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
+            catch (_: Throwable) { list.firstOrNull()?.loadLabel(pm)?.toString() ?: pkg }
+        }
+    }
+    val sortedPackages = remember(groups, appNames) { groups.keys.sortedBy { (appNames[it] ?: it).lowercase() } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF121212),
+        title = { Text("Choose a widget") },
+        text = {
+            if (providers.isEmpty()) {
+                Text("No widgets found on this device.", color = Color(0xFFB0BEC5))
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    sortedPackages.forEach { pkg ->
+                        val list = groups[pkg].orEmpty()
+                        val appName = appNames[pkg] ?: pkg
+                        val expanded = expandedPackage == pkg
+                        val appIcon = remember(pkg) {
+                            try { pm.getApplicationIcon(pkg) } catch (_: Throwable) { null }
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF1C1C1C)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onExpandedPackageChange(if (expanded) null else pkg) }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (appIcon != null) {
+                                        Image(
+                                            bitmap = appIcon.toBitmap(96, 96).asImageBitmap(),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.Widgets, contentDescription = null, tint = Color(0xFF90A4AE), modifier = Modifier.size(36.dp))
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(appName, fontWeight = FontWeight.SemiBold, color = Color(0xFFECEFF1))
+                                        Text("${list.size} widget${if (list.size == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF90A4AE))
+                                    }
+                                    Icon(
+                                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (expanded) "Collapse" else "Expand",
+                                        tint = Color(0xFFB0BEC5)
+                                    )
+                                }
+
+                                if (expanded) {
+                                    list.forEach { info ->
+                                        WidgetProviderRow(info = info, onPick = { onPick(info) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun WidgetProviderRow(info: AppWidgetProviderInfo, onPick: () -> Unit) {
+    val context = LocalContext.current
+    val pm = context.packageManager
+    val label = remember(info.provider) { runCatching { info.loadLabel(pm).toString() }.getOrDefault(info.provider.shortClassName) }
+    val desc = remember(info.provider) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) info.loadDescription(context)?.toString() else null
+    }
+    val preview = remember(info.provider) {
+        try {
+            info.loadPreviewImage(context, 0)
+                ?: info.loadIcon(context, 0)
+        } catch (_: Throwable) { null }
+    }
+    val density = context.resources.displayMetrics.density
+    val wDp = ((info.minWidth / density).roundToInt()).coerceAtLeast(80)
+    val hDp = ((info.minHeight / density).roundToInt()).coerceAtLeast(40)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Text(label, color = Color(0xFFECEFF1), fontWeight = FontWeight.Medium)
+        Text("${wDp} × ${hDp} dp", style = MaterialTheme.typography.bodySmall, color = Color(0xFF90A4AE))
+        if (!desc.isNullOrBlank()) {
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = Color(0xFF90A4AE))
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp, max = 180.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF101418)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (preview != null) {
+                Image(
+                    bitmap = preview.toBitmap().asImageBitmap(),
+                    contentDescription = "$label preview",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp)
+                        .heightIn(min = 56.dp, max = 164.dp),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                Text("No preview available", color = Color(0xFF78909C), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
 private fun WidgetPreview(hostManager: WidgetHostManager, prefs: MaskPrefs) {
     val context = LocalContext.current
     val info = hostManager.getInfo(prefs.appWidgetId)
@@ -464,3 +619,5 @@ private fun WidgetPreview(hostManager: WidgetHostManager, prefs: MaskPrefs) {
         )
     }
 }
+
+
