@@ -1,345 +1,209 @@
-﻿package com.oled.widgetmask.overlay
+package com.oled.widgetmask.overlay
 
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.appwidget.AppWidgetHostView
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
-import android.provider.Settings
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.TextView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.NotificationCompat
-import com.oled.widgetmask.MainActivity
-import com.oled.widgetmask.R
-import com.oled.widgetmask.widget.MaskPrefs
 import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.WidgetHostManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
- * Optional overlay mode: draws the selected widget on a pure-black full-screen overlay window.
- *
- * Important limitations (Android system behavior):
- * - An overlay cannot force-hide the status bar or navigation bar. Immersive "pixel-off"
- *   of system bars is only reliable in a foreground Activity (see MaskActivity).
- * - On Android 8.0+ overlays use TYPE_APPLICATION_OVERLAY and require the user-granted
- *   "Display over other apps" permission.
- * - A foreground service notification is required while the overlay is active.
- *
- * For true OLED pixel-off of everything except the widget, prefer MaskActivity.
+ * Optional overlay mode: shows the widget on a pure-black overlay.
+ * NOTE: Fullscreen mask mode is the recommended default for OLED.
  */
 class MaskOverlayService : Service() {
-
-    companion object {
-        const val ACTION_SHOW = "com.oled.widgetmask.action.SHOW"
-        const val ACTION_HIDE = "com.oled.widgetmask.action.HIDE"
-        private const val CHANNEL_ID = "mask_overlay"
-        private const val NOTIF_ID = 42
-    }
-
-    private val serviceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private lateinit var windowManager: WindowManager
+    private lateinit var wm: WindowManager
     private lateinit var hostManager: WidgetHostManager
-
-    private var rootView: FrameLayout? = null
-    private var widgetContainer: FrameLayout? = null
-    private var hintView: TextView? = null
-    private var hostView: AppWidgetHostView? = null
-    private var prefsJob: Job? = null
-    private var burnInJob: Job? = null
-    private var currentPrefs: MaskPrefs = MaskPrefs()
-    private var shiftStep: Int = 0
+    private var rootView: View? = null
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         hostManager = WidgetHostManager(this)
         hostManager.startListening()
-        createNotificationChannel()
-    }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_HIDE -> {
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            else -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-                    // Permission missing; nothing to show.
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                startForeground(NOTIF_ID, buildNotification())
-                showOverlay()
-                observePrefs()
-            }
-        }
-        return START_STICKY
-    }
+        startForegroundCompat()
 
-    override fun onDestroy() {
-        prefsJob?.cancel()
-        burnInJob?.cancel()
-        removeOverlay()
-        hostManager.stopListening()
-        serviceScope.cancel()
-        super.onDestroy()
-    }
+        val compose = ComposeView(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+            setContent {
+                val prefs by MaskPrefsRepo.flow(this@MaskOverlayService).collectAsState(initial = null)
+                val p = prefs
 
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    private fun observePrefs() {
-        prefsJob?.cancel()
-        prefsJob = serviceScope.launch {
-            MaskPrefsRepo.flow(this@MaskOverlayService).collectLatest { prefs ->
-                currentPrefs = prefs
-                applyPrefs(prefs)
-                restartBurnInLoop()
-            }
-        }
-    }
-
-    private fun showOverlay() {
-        if (rootView != null) return
-
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK) // Pure black: OLED pixels off.
-            isClickable = true
-        }
-
-        // Double-tap anywhere to close the overlay.
-        root.setOnTouchListener(object : View.OnTouchListener {
-            private var lastTap = 0L
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                if (event.action == MotionEvent.ACTION_DOWN) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastTap < 300) {
-                        stopSelf()
-                        return true
+                var nudgeIndex by remember { mutableLongStateOf(0L) }
+                LaunchedEffect(p?.burnInEnabled, p?.burnInIntervalSeconds) {
+                    if (p?.burnInEnabled == true) {
+                        while (true) {
+                            delay((p.burnInIntervalSeconds.coerceIn(15, 600)) * 1000L)
+                            nudgeIndex += 1
+                        }
+                    } else {
+                        nudgeIndex = 0
                     }
-                    lastTap = now
                 }
-                return true
+
+                val burnShift = (p?.burnInShiftDp ?: 6)
+                val horizontalNudgeDp = when ((nudgeIndex % 4L).toInt()) {
+                    0 -> 0
+                    1 -> burnShift
+                    2 -> 0
+                    else -> -burnShift
+                }
+                val verticalNudgeDp = when ((nudgeIndex % 8L).toInt()) {
+                    2 -> 1
+                    6 -> -1
+                    else -> 0
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                        .pointerInput(Unit) {
+                            detectTapGestures(onDoubleTap = { stopSelf() })
+                        }
+                ) {
+                    val widgets = p?.widgets.orEmpty()
+                    widgets.forEach { widget ->
+                        key(widget.id, widget.appWidgetId) {
+                            val hostView = remember(widget.appWidgetId) {
+                                val info = hostManager.getInfo(widget.appWidgetId)
+                                if (info != null) hostManager.createHostView(info, widget.appWidgetId, widget.widthDp, widget.heightDp) else null
+                            }
+                            if (hostView != null) {
+                                val xDp = widget.offsetXDp + if (p?.burnInEnabled == true) horizontalNudgeDp else 0
+                                val yDp = widget.offsetYDp + if (p?.burnInEnabled == true) verticalNudgeDp else 0
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
+                                        .size(widget.widthDp.dp, widget.heightDp.dp)
+                                ) {
+                                    AndroidView(
+                                        factory = { _ ->
+                                            (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
+                                            hostView.apply {
+                                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                                isClickable = false
+                                                isLongClickable = false
+                                            }
+                                        },
+                                        update = { view -> hostManager.updateSize(view, widget.widthDp, widget.heightDp) },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (p?.showHint == true) {
+                        Text(
+                            text = "Double-tap to close overlay.",
+                            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                            color = Color(0xFF222222),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
             }
-        })
-
-        val container = FrameLayout(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-        }
-        val hint = TextView(this).apply {
-            text = getString(R.string.mask_hint)
-            setTextColor(Color.parseColor("#1A1A1A")) // dim, minimal lit pixels
-            textSize = 10f
-            setBackgroundColor(Color.TRANSPARENT)
-        }
-
-        val hintLp = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(10)
-        }
-        root.addView(container, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER
-        ))
-        root.addView(hint, hintLp)
-
-        rootView = root
-        widgetContainer = container
-        hintView = hint
-
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
         }
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            type,
-            // Full-screen touchable overlay so we can detect the exit long-press/double-tap.
-            // (This means it will consume touches while shown; use the notification/action to hide.)
+            overlayType(),
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.OPAQUE
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            title = "OLED Widget Mask Overlay"
-            // Black background at window level as well.
-            format = PixelFormat.OPAQUE
+            x = 0
+            y = 0
         }
 
-        try {
-            windowManager.addView(root, params)
-        } catch (_: Throwable) {
-            // Permission/window issues; fail gracefully.
-            stopSelf()
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+            addView(compose, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ))
         }
+
+        rootView = container
+        wm.addView(container, params)
     }
 
-    private fun removeOverlay() {
-        val root = rootView ?: return
-        try {
-            windowManager.removeView(root)
-        } catch (_: Throwable) {
-            // ignore
-        }
+    override fun onDestroy() {
+        super.onDestroy()
+        rootView?.let { runCatching { wm.removeView(it) } }
         rootView = null
-        widgetContainer = null
-        hintView = null
-        hostView = null
+        hostManager.stopListening()
     }
 
-    private fun applyPrefs(prefs: MaskPrefs) {
-        val container = widgetContainer ?: return
-        val root = rootView ?: return
-        hintView?.visibility = if (prefs.showHint) View.VISIBLE else View.GONE
+    override fun onBind(intent: Intent?): IBinder? = null
 
-        val id = prefs.appWidgetId
-        val info = if (id != -1) hostManager.getInfo(id) else null
-        if (id == -1 || info == null) {
-            container.removeAllViews()
-            hostView = null
-            val tv = TextView(this).apply {
-                text = "No widget selected. Open the app."
-                setTextColor(Color.DKGRAY)
-                textSize = 14f
-            }
-            container.addView(tv)
-            return
-        }
-
-        val view = hostView?.takeIf { it.appWidgetId == id } ?: run {
-            container.removeAllViews()
-            val created = hostManager.createView(id)
-            if (created == null) {
-                val tv = TextView(this).apply {
-                    text = "Unable to render widget."
-                    setTextColor(Color.DKGRAY)
-                }
-                container.addView(tv)
-                hostView = null
-                return
-            }
-            created.setBackgroundColor(Color.TRANSPARENT)
-            created.setPadding(0, 0, 0, 0)
-            container.addView(created)
-            hostView = created
-            created
-        }
-
-        val wPx = dp(prefs.widthDp)
-        val hPx = dp(prefs.heightDp)
-        hostManager.updateSize(view, prefs.widthDp, prefs.heightDp)
-        view.layoutParams = FrameLayout.LayoutParams(wPx, hPx)
-
-        val lp = (container.layoutParams as FrameLayout.LayoutParams)
-        lp.gravity = Gravity.CENTER
-        lp.width = FrameLayout.LayoutParams.WRAP_CONTENT
-        lp.height = FrameLayout.LayoutParams.WRAP_CONTENT
-        val (dx, dy) = burnInOffsetDp(prefs)
-        lp.leftMargin = dp((prefs.offsetXDp + dx).roundToInt())
-        lp.topMargin = dp((prefs.offsetYDp + dy).roundToInt())
-        container.layoutParams = lp
-
-        // Ensure the root stays pure black.
-        root.setBackgroundColor(Color.BLACK)
-    }
-
-    private fun burnInOffsetDp(prefs: MaskPrefs): Pair<Float, Float> {
-        if (!prefs.burnInEnabled) return 0f to 0f
-        val s = prefs.burnInShiftDp.toFloat()
-        val dx = when (shiftStep % 4) { 1 -> s; 3 -> -s; else -> 0f }
-        val dy = when (shiftStep % 4) { 2 -> s; else -> 0f }
-        return dx to dy
-    }
-
-    private fun restartBurnInLoop() {
-        burnInJob?.cancel()
-        val prefs = currentPrefs
-        if (!prefs.burnInEnabled) {
-            shiftStep = 0
-            applyPrefs(prefs)
-            return
-        }
-        burnInJob = serviceScope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(prefs.burnInIntervalSeconds.coerceIn(30, 600) * 1000L)
-                shiftStep = (shiftStep + 1) % 4
-                applyPrefs(currentPrefs)
-            }
+    private fun overlayType(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
         }
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
-    private fun dp(value: Float): Int = (value * resources.displayMetrics.density).roundToInt()
-
-    private fun createNotificationChannel() {
+    private fun startForegroundCompat() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "overlay"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val mgr = getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.overlay_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps the OLED widget overlay active"
-                enableLights(false)
-                enableVibration(false)
-                setShowBadge(false)
-            }
-            mgr.createNotificationChannel(channel)
+            val channel = NotificationChannel(channelId, "Overlay", NotificationManager.IMPORTANCE_MIN)
+            nm.createNotificationChannel(channel)
         }
-    }
 
-    private fun buildNotification(): Notification {
-        val openIntent = Intent(this, MainActivity::class.java)
-        val openPi = PendingIntent.getActivity(
-            this, 1, openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or pendingIntentFlags()
-        )
-        val hideIntent = Intent(this, MaskOverlayService::class.java).apply { action = ACTION_HIDE }
-        val hidePi = PendingIntent.getService(
-            this, 2, hideIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or pendingIntentFlags()
-        )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val notification: Notification = NotificationCompat.Builder(this, channelId)
+            .setContentTitle("OLED Widget Mask overlay")
+            .setContentText("Showing overlay. Tap the notification to manage.")
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle(getString(R.string.overlay_notification_title))
-            .setContentText(getString(R.string.overlay_notification_text))
-            .setContentIntent(openPi)
             .setOngoing(true)
-            .setColor(Color.BLACK)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Hide overlay", hidePi)
             .build()
+
+        startForeground(1001, notification)
     }
-
-    private fun pendingIntentFlags(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
 }
-
