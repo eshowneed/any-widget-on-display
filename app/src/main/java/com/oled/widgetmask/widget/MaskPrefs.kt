@@ -107,13 +107,14 @@ object MaskPrefsRepo {
         context.dataStore.edit { p ->
             val current = currentWidgets(p)
             if (current.any { it.appWidgetId == appWidgetId }) return@edit
+            val nextY = current.maxOfOrNull { it.offsetYDp + it.heightDp + 16f } ?: 0f
             val next = current + MaskWidget(
                 id = System.currentTimeMillis(),
                 appWidgetId = appWidgetId,
                 widthDp = widthDp.coerceIn(80, 800),
                 heightDp = heightDp.coerceIn(60, 800),
-                offsetXDp = (current.size * 12).toFloat(),
-                offsetYDp = (current.size * 12).toFloat()
+                offsetXDp = 0f,
+                offsetYDp = nextY
             )
             p[KEY_WIDGETS_JSON] = encodeWidgets(next)
         }
@@ -162,7 +163,7 @@ object MaskPrefsRepo {
 
     private fun currentWidgets(p: androidx.datastore.preferences.core.Preferences): List<MaskWidget> {
         val parsed = parseWidgets(p[KEY_WIDGETS_JSON])
-        if (parsed.isNotEmpty()) return parsed
+        if (parsed.isNotEmpty()) return normalizeLayout(parsed)
         val legacyId = p[KEY_WIDGET_ID] ?: -1
         return if (legacyId != -1) {
             listOf(
@@ -171,11 +172,35 @@ object MaskPrefsRepo {
                     appWidgetId = legacyId,
                     widthDp = p[KEY_WIDTH_DP] ?: 240,
                     heightDp = p[KEY_HEIGHT_DP] ?: 120,
-                    offsetXDp = p[KEY_OFFSET_X] ?: 0f,
-                    offsetYDp = p[KEY_OFFSET_Y] ?: 0f
+                    offsetXDp = 0f,
+                    offsetYDp = 0f
                 )
             )
         } else emptyList()
+    }
+
+    /**
+     * Fix layouts from earlier broken builds where widgets were center-aligned
+     * and/or given tiny diagonal offsets, causing overlap.
+     */
+    private fun normalizeLayout(widgets: List<MaskWidget>): List<MaskWidget> {
+        if (widgets.size <= 1) {
+            return widgets.map {
+                // Keep user-customized positions, but ensure non-negative.
+                it.copy(offsetXDp = it.offsetXDp.coerceAtLeast(0f), offsetYDp = it.offsetYDp.coerceAtLeast(0f))
+            }
+        }
+        val looksLikeBrokenStack = widgets.all { it.offsetXDp >= -40f && it.offsetXDp <= 120f && it.offsetYDp >= -40f && it.offsetYDp <= 120f } &&
+            widgets.zipWithNext().all { (a, b) -> kotlin.math.abs(a.offsetXDp - b.offsetXDp) <= 24f && kotlin.math.abs(a.offsetYDp - b.offsetYDp) <= 24f }
+        if (!looksLikeBrokenStack) {
+            return widgets.map { it.copy(offsetXDp = it.offsetXDp.coerceAtLeast(0f), offsetYDp = it.offsetYDp.coerceAtLeast(0f)) }
+        }
+        var y = 0f
+        return widgets.map { w ->
+            val fixed = w.copy(offsetXDp = 0f, offsetYDp = y)
+            y += w.heightDp + 16f
+            fixed
+        }
     }
 
     private fun parseWidgets(raw: String?): List<MaskWidget> {
