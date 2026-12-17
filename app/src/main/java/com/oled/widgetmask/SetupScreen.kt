@@ -141,7 +141,7 @@ fun SetupScreen(
     }
 
     fun refreshProviders() {
-        providers = hostManager.installedProviders
+        providers = hostManager.installedProviders()
             .sortedBy { providerLabel(context, it).lowercase() }
     }
 
