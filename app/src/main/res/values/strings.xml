@@ -1,7 +1,5 @@
-﻿<resources>
-    <string name="app_name">OLED Widget Mask</string>
-    <string name="mask_hint">Double-tap to exit</string>
-    <string name="overlay_notification_title">OLED Widget Mask active</string>
-    <string name="overlay_notification_text">Showing widget overlay. Double-tap the overlay to close.</string>
-    <string name="overlay_channel_name">Widget overlay</string>
+<resources>
+    <string name="app_name">OLED Widget Mask (Debug)</string>
+    <string name="mask_hint">Long-press: edit. Tap empty: lock. Double-tap empty: exit.</string>
+    <string name="overlay_hint">Double-tap to close overlay.</string>
 </resources>
