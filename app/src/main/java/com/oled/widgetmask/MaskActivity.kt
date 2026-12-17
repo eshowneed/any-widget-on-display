@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -286,7 +287,6 @@ private fun BoxScope.MaskWidgetItem(
     onMove: (dxDp: Float, dyDp: Float) -> Unit,
     onResize: (dwDp: Float, dhDp: Float) -> Unit
 ) {
-    val density = LocalDensity.current
     val hostView = remember(widget.appWidgetId) {
         val info = hostManager.getInfo(widget.appWidgetId)
         if (info != null) hostManager.createHostView(info, widget.appWidgetId, widget.widthDp, widget.heightDp) else null
