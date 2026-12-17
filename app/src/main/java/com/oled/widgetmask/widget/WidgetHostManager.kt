@@ -17,6 +17,8 @@ import android.widget.RemoteViews
  * Note: In this debug app we don't implement full configuration-result plumbing.
  * Many widgets work without configuration; some may require it.
  */
+private const val MASK_HOST_ID = 0x4F4C4544 // "OLED"
+
 class WidgetHostManager(private val context: Context) {
     private val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context)
     val host: AppWidgetHost = MaskAppWidgetHost(context)
@@ -90,16 +92,13 @@ class WidgetHostManager(private val context: Context) {
         ).toInt()
     }
 
-    companion object {
-        private const val HOST_ID = 0x4F4C4544 // "OLED"
-    }
 }
 
 /**
  * Host that renders widgets without letting their PendingIntent clicks launch
  * their apps. All mask gestures are handled by Compose above the view.
  */
-private class MaskAppWidgetHost(context: Context) : AppWidgetHost(context, HOST_ID) {
+private class MaskAppWidgetHost(context: Context) : AppWidgetHost(context, MASK_HOST_ID) {
     override fun onCreateView(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo?): View {
         return MaskAppWidgetHostView(context)
     }
