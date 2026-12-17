@@ -8,6 +8,8 @@ import android.content.Context
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
+import android.widget.RemoteViews
 
 /**
  * Thin wrapper over [AppWidgetHost] for this app.
@@ -17,7 +19,7 @@ import android.view.View
  */
 class WidgetHostManager(private val context: Context) {
     private val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context)
-    val host: AppWidgetHost = AppWidgetHost(context, HOST_ID)
+    val host: AppWidgetHost = MaskAppWidgetHost(context)
 
     fun startListening() {
         host.startListening()
@@ -90,5 +92,36 @@ class WidgetHostManager(private val context: Context) {
 
     companion object {
         private const val HOST_ID = 0x4F4C4544 // "OLED"
+    }
+}
+
+/**
+ * Host that renders widgets without letting their PendingIntent clicks launch
+ * their apps. All mask gestures are handled by Compose above the view.
+ */
+private class MaskAppWidgetHost(context: Context) : AppWidgetHost(context, HOST_ID) {
+    override fun onCreateView(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo?): View {
+        return MaskAppWidgetHostView(context)
+    }
+}
+
+private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
+    override fun updateAppWidget(remoteViews: RemoteViews?) {
+        super.updateAppWidget(remoteViews)
+        disableClicks(this)
+    }
+
+    override fun onInterceptTouchEvent(ev: android.view.MotionEvent?): Boolean = false
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean = false
+
+    private fun disableClicks(view: View) {
+        view.setOnClickListener(null)
+        view.setOnLongClickListener(null)
+        view.isClickable = false
+        view.isLongClickable = false
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) disableClicks(view.getChildAt(i))
+        }
     }
 }
