@@ -112,7 +112,7 @@ class MaskOverlayService : Service() {
                                 val yDp = widget.offsetYDp + if (p?.burnInEnabled == true) verticalNudgeDp else 0
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.Center)
+                                        .align(Alignment.TopStart)
                                         .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
                                         .size(widget.widthDp.dp, widget.heightDp.dp)
                                 ) {
