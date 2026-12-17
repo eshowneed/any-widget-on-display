@@ -87,8 +87,8 @@ Setup screen controls:
 
 Exit mechanisms:
 
-- Fullscreen mask: long-press or double-tap anywhere; Back also exits the activity.
-- Overlay: long-press or double-tap on the overlay, or use the **Hide overlay** notification action.
+- Fullscreen mask: double-tap anywhere to exit; Back also exits the activity. Long-press the widget to show an edit frame (drag to reposition, drag corner handle to resize/crop), tap outside the widget to lock.
+- Overlay: double-tap on the overlay, or use the **Hide overlay** notification action.
 
 ---
 
@@ -254,7 +254,7 @@ The fullscreen mask activity mode does **not** require overlay permission.
 5. Adjust width, height, and position. Use the preview to check the result.
 6. Enable or adjust burn-in protection if desired.
 7. Tap **Open mask (fullscreen activity)** for the best OLED result.
-8. Long-press or double-tap anywhere on the black screen to return to settings.
+8. Double-tap anywhere on the black screen to return to settings. Long-press the widget to show an adjustment frame for moving/resizing/cropping.
 9. Optional: grant “Display over other apps” and tap **Show as overlay**.
 
 For best results, choose a widget that supports a transparent or dark background. The app cannot change a third-party widget's internal theme.
@@ -265,8 +265,8 @@ For best results, choose a widget that supports a transparent or dark background
 
 | Mode | Requires overlay permission | Hides system bars | Best for OLED pixel-off | Exit |
 | --- | --- | --- | --- | --- |
-| Fullscreen mask activity | No | Yes | Yes | Long-press, double-tap, Back |
-| Overlay service | Yes | No | Partial | Long-press, double-tap, notification action |
+| Fullscreen mask activity | No | Yes | Yes | Double-tap, Back (long-press widget for edit frame) |
+| Overlay service | Yes | No | Partial | Double-tap, notification action |
 
 Important: an Android overlay cannot reliably hide the status bar or navigation bar. Use the fullscreen activity mode when the goal is to turn off as many pixels as possible.
 
@@ -307,7 +307,7 @@ Important: an Android overlay cannot reliably hide the status bar or navigation 
 | Widget does not appear in mask | Reopen settings and confirm a widget is selected; remove/re-pick if needed. |
 | Widget has a bright background | Choose a dark/transparent widget or configure the widget itself if it offers a theme. |
 | Overlay button asks for permission | Enable **Display over other apps** for OLED Widget Mask, then tap again. |
-| Overlay cannot be hidden | Use the **Hide overlay** notification action or long-press/double-tap the overlay. |
+| Overlay cannot be hidden | Use the **Hide overlay** notification action or double-tap the overlay. |
 | APK install blocked | Enable install from unknown sources for the app you use to open the APK. |
 | GitHub artifact expired | Rerun the **Build Debug APK** workflow and download the new artifact. |
 | Local Gradle build fails with low memory | Use <code>gradle assembleDebug --no-daemon</code> and ensure <code>org.gradle.jvmargs</code> has at least 2 GB. |
@@ -320,7 +320,7 @@ Important: an Android overlay cannot reliably hide the status bar or navigation 
 - Pick a widget with no configuration screen; confirm preview and mask rendering.
 - Pick a widget with a configuration screen; confirm configure flow completes.
 - Confirm the mask background is pure black and system bars are hidden.
-- Confirm long-press and double-tap exit the mask.
+- Confirm double-tap exits the mask.
 - Confirm Back exits the mask activity.
 - Adjust size and offsets; reopen mask and confirm the widget position.
 - Enable burn-in shift and confirm the widget moves slightly after the configured interval.
@@ -344,3 +344,5 @@ Run #3 succeeded and produced the APK artifact linked above. Current workflow wa
 ## License
 
 No license has been specified in this repository. Add a <code>LICENSE</code> file if you want to define reuse terms.
+
+
