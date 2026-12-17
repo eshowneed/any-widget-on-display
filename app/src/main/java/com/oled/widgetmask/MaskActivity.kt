@@ -124,9 +124,12 @@ private fun MaskScreen(
 
     val widgets = p?.widgets.orEmpty()
     var selectedId by remember { mutableStateOf<Long?>(null) }
+    var editMode by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
 
     LaunchedEffect(widgets.map { it.id }) {
         if (selectedId != null && widgets.none { it.id == selectedId }) selectedId = null
+        if (widgets.isEmpty()) editMode = false
     }
 
     val burnShift = (p?.burnInShiftDp ?: 6)
@@ -163,36 +166,68 @@ private fun MaskScreen(
             .background(Color.Black)
     ) {
         val viewportHeightDp = maxHeight
-        val maxBottomDp = widgets.maxOfOrNull { w -> (w.offsetYDp + w.heightDp / 2f + 200f).roundToInt() } ?: 0
-        val canvasHeight = maxOf(viewportHeightDp, maxBottomDp.dp, 800.dp)
+        val contentBottomDp = widgets.maxOfOrNull { w -> w.offsetYDp + w.heightDp + 260f } ?: 0f
+        val canvasHeight = maxOf(viewportHeightDp, contentBottomDp.dp, (viewportHeightDp.value + 200f).dp)
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(scrollState, enabled = selectedId == null)
+                .verticalScroll(scrollState, enabled = !editMode)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(canvasHeight)
                     .background(Color.Black)
-                    .pointerInput(selectedId, widgets.size) {
-                        detectTapGestures(
-                            onTap = { selectedId = null },
-                            onDoubleTap = { onExit() }
-                        )
-                    }
+                    .then(
+                        if (editMode) {
+                            Modifier.pointerInput(editMode, widgets, p?.burnInEnabled, nudgeIndex) {
+                                detectTapGestures(
+                                    onTap = { offset ->
+                                        val x = with(density) { offset.x.toDp().value }
+                                        val y = with(density) { offset.y.toDp().value }
+                                        val hit = widgets.lastOrNull { w ->
+                                            val nx = if (p?.burnInEnabled == true) horizontalNudgeDp else 0
+                                            val ny = if (p?.burnInEnabled == true) verticalNudgeDp else 0
+                                            val left = w.offsetXDp + nx
+                                            val top = w.offsetYDp + ny
+                                            x >= left && x <= left + w.widthDp && y >= top && y <= top + w.heightDp
+                                        }
+                                        selectedId = hit?.id
+                                        if (hit == null) editMode = false
+                                    },
+                                    onLongPress = { offset ->
+                                        val x = with(density) { offset.x.toDp().value }
+                                        val y = with(density) { offset.y.toDp().value }
+                                        val hit = widgets.lastOrNull { w ->
+                                            val nx = if (p?.burnInEnabled == true) horizontalNudgeDp else 0
+                                            val ny = if (p?.burnInEnabled == true) verticalNudgeDp else 0
+                                            val left = w.offsetXDp + nx
+                                            val top = w.offsetYDp + ny
+                                            x >= left && x <= left + w.widthDp && y >= top && y <= top + w.heightDp
+                                        }
+                                        if (hit != null) {
+                                            selectedId = hit.id
+                                            editMode = true
+                                        }
+                                    },
+                                    onDoubleTap = { onExit() }
+                                )
+                            }
+                        } else {
+                            // In view mode don't steal scroll; double-tap exit is on top bar / back.
+                            Modifier
+                        }
+                    )
             ) {
                 widgets.forEach { widget ->
                     key(widget.id, widget.appWidgetId) {
                         MaskWidgetItem(
                             hostManager = hostManager,
                             widget = widget,
-                            selected = widget.id == selectedId,
+                            selected = editMode && widget.id == selectedId,
                             nudgeX = if (p?.burnInEnabled == true) horizontalNudgeDp else 0,
                             nudgeY = if (p?.burnInEnabled == true) verticalNudgeDp else 0,
-                            onSelect = { selectedId = widget.id },
-                            onExit = onExit,
                             onMove = { dx, dy ->
                                 scope.launch {
                                     MaskPrefsRepo.updateWidget(context, widget.id) {
@@ -218,21 +253,23 @@ private fun MaskScreen(
 
         if (p?.showHint == true) {
             Text(
-                text = "Long-press: edit. Tap empty: lock. Double-tap empty: exit. Scroll to see more widgets.",
+                text = if (editMode) "Drag to move. Bottom-right handle to resize. Tap empty: lock. Double-tap: exit."
+                else "Scroll to view. Tap Edit to move/resize. Double-tap top bar: exit.",
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 color = Color(0xFF222222),
                 style = MaterialTheme.typography.labelSmall
             )
         }
 
-        if (selectedId != null) {
-            val selected = widgets.firstOrNull { it.id == selectedId }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .background(Color(0xAA000000), RoundedCornerShape(8.dp)),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (editMode) {
+                val selected = widgets.firstOrNull { it.id == selectedId }
                 MaskAction("Add") { onOpenSetup() }
                 MaskAction("Delete") {
                     val target = selected ?: return@MaskAction
@@ -240,17 +277,17 @@ private fun MaskScreen(
                         MaskPrefsRepo.removeWidget(context, target.id)
                         hostManager.deleteId(target.appWidgetId)
                         selectedId = null
+                        editMode = widgets.size > 1
                     }
                 }
-                MaskAction("Done") { selectedId = null }
-            }
-        } else {
-            // Minimal add affordance when nothing selected (kept dim).
-            TextButton(
-                onClick = onOpenSetup,
-                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
-            ) {
-                Text("+ Add widget", color = Color(0xFF2A2A2A), style = MaterialTheme.typography.labelSmall)
+                MaskAction("Done") {
+                    selectedId = null
+                    editMode = false
+                }
+            } else {
+                MaskAction("Edit") { editMode = true }
+                MaskAction("Add") { onOpenSetup() }
+                MaskAction("Exit") { onExit() }
             }
         }
     }
@@ -263,8 +300,6 @@ private fun BoxScope.MaskWidgetItem(
     selected: Boolean,
     nudgeX: Int,
     nudgeY: Int,
-    onSelect: () -> Unit,
-    onExit: () -> Unit,
     onMove: (dxDp: Float, dyDp: Float) -> Unit,
     onResize: (dwDp: Float, dhDp: Float) -> Unit
 ) {
@@ -299,7 +334,7 @@ private fun BoxScope.MaskWidgetItem(
 
     Box(
         modifier = Modifier
-            .align(Alignment.Center)
+            .align(Alignment.TopStart)
             .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
     ) {
         Box(
@@ -316,31 +351,28 @@ private fun BoxScope.MaskWidgetItem(
                     (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
                     hostView.apply {
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        // Disable widget touch interaction so mask gestures (edit/exit) are reliable.
+                        // Prevent widget PendingIntent clicks from leaving the mask.
                         isClickable = false
                         isLongClickable = false
+                        isFocusable = false
+                        isFocusableInTouchMode = false
                     }
                 },
                 update = { view ->
                     hostManager.updateSize(view, widget.widthDp, widget.heightDp)
                     view.isClickable = false
                     view.isLongClickable = false
+                    view.isFocusable = false
+                    view.isFocusableInTouchMode = false
                 },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(widget.id, selected) {
-                        detectTapGestures(
-                            onLongPress = { onSelect() },
-                            onTap = { if (!selected) onSelect() },
-                            onDoubleTap = { onExit() }
-                        )
-                    }
+                modifier = Modifier.fillMaxSize()
             )
 
             if (selected) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(2.dp)
                         .pointerInput(widget.id) {
                             detectDragGestures { change, dragAmount ->
                                 change.consume()
