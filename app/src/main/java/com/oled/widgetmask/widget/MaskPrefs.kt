@@ -1,84 +1,220 @@
-﻿package com.oled.widgetmask.widget
+package com.oled.widgetmask.widget
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.max
 
 private val Context.dataStore by preferencesDataStore(name = "mask_prefs")
 
-data class MaskPrefs(
+data class MaskWidget(
+    val id: Long = System.currentTimeMillis(),
     val appWidgetId: Int = -1,
     val widthDp: Int = 240,
     val heightDp: Int = 120,
     val offsetXDp: Float = 0f,
-    val offsetYDp: Float = 0f,
+    val offsetYDp: Float = 0f
+)
+
+data class MaskPrefs(
+    val widgets: List<MaskWidget> = emptyList(),
     val burnInEnabled: Boolean = true,
     val burnInIntervalSeconds: Int = 90,
     val burnInShiftDp: Int = 6,
-    val showHint: Boolean = true
-)
+    val showHint: Boolean = true,
+    val setupScrollIndex: Int = 0,
+    val setupScrollOffset: Int = 0,
+    val maskScrollY: Int = 0
+) {
+    val primaryWidgetId: Int get() = widgets.firstOrNull()?.appWidgetId ?: -1
+}
 
 object MaskPrefsRepo {
+    private val KEY_WIDGETS_JSON = stringPreferencesKey("widgets_json")
+
+    // Legacy keys (migration only)
     private val KEY_WIDGET_ID = intPreferencesKey("app_widget_id")
     private val KEY_WIDTH_DP = intPreferencesKey("width_dp")
     private val KEY_HEIGHT_DP = intPreferencesKey("height_dp")
     private val KEY_OFFSET_X = floatPreferencesKey("offset_x_dp")
     private val KEY_OFFSET_Y = floatPreferencesKey("offset_y_dp")
-    private val KEY_BURN_IN_ENABLED = booleanPreferencesKey("burn_in_enabled")
-    private val KEY_BURN_IN_INTERVAL = intPreferencesKey("burn_in_interval_sec")
+
+    private val KEY_BURN_IN = booleanPreferencesKey("burn_in_enabled")
+    private val KEY_BURN_IN_INTERVAL = intPreferencesKey("burn_in_interval_seconds")
     private val KEY_BURN_IN_SHIFT = intPreferencesKey("burn_in_shift_dp")
     private val KEY_SHOW_HINT = booleanPreferencesKey("show_hint")
+    private val KEY_SETUP_SCROLL_INDEX = intPreferencesKey("setup_scroll_index")
+    private val KEY_SETUP_SCROLL_OFFSET = intPreferencesKey("setup_scroll_offset")
+    private val KEY_MASK_SCROLL_Y = intPreferencesKey("mask_scroll_y")
 
     fun flow(context: Context): Flow<MaskPrefs> = context.dataStore.data.map { p ->
+        val legacyId = p[KEY_WIDGET_ID] ?: -1
+        val widgets = parseWidgets(p[KEY_WIDGETS_JSON]).ifEmpty {
+            if (legacyId != -1) {
+                listOf(
+                    MaskWidget(
+                        id = legacyId.toLong(),
+                        appWidgetId = legacyId,
+                        widthDp = p[KEY_WIDTH_DP] ?: 240,
+                        heightDp = p[KEY_HEIGHT_DP] ?: 120,
+                        offsetXDp = p[KEY_OFFSET_X] ?: 0f,
+                        offsetYDp = p[KEY_OFFSET_Y] ?: 0f
+                    )
+                )
+            } else emptyList()
+        }
         MaskPrefs(
-            appWidgetId = p[KEY_WIDGET_ID] ?: -1,
-            widthDp = p[KEY_WIDTH_DP] ?: 240,
-            heightDp = p[KEY_HEIGHT_DP] ?: 120,
-            offsetXDp = p[KEY_OFFSET_X] ?: 0f,
-            offsetYDp = p[KEY_OFFSET_Y] ?: 0f,
-            burnInEnabled = p[KEY_BURN_IN_ENABLED] ?: true,
+            widgets = widgets,
+            burnInEnabled = p[KEY_BURN_IN] ?: true,
             burnInIntervalSeconds = p[KEY_BURN_IN_INTERVAL] ?: 90,
             burnInShiftDp = p[KEY_BURN_IN_SHIFT] ?: 6,
-            showHint = p[KEY_SHOW_HINT] ?: true
+            showHint = p[KEY_SHOW_HINT] ?: true,
+            setupScrollIndex = p[KEY_SETUP_SCROLL_INDEX] ?: 0,
+            setupScrollOffset = p[KEY_SETUP_SCROLL_OFFSET] ?: 0,
+            maskScrollY = p[KEY_MASK_SCROLL_Y] ?: 0
         )
     }
 
-    suspend fun setWidgetId(context: Context, id: Int) {
-        context.dataStore.edit { it[KEY_WIDGET_ID] = id }
-    }
-
-    suspend fun clearWidget(context: Context) {
-        context.dataStore.edit { it.remove(KEY_WIDGET_ID) }
-    }
-
-    suspend fun setSize(context: Context, widthDp: Int, heightDp: Int) {
-        context.dataStore.edit {
-            it[KEY_WIDTH_DP] = widthDp.coerceIn(80, 800)
-            it[KEY_HEIGHT_DP] = heightDp.coerceIn(60, 800)
+    suspend fun ensureMigrated(context: Context) {
+        context.dataStore.edit { p ->
+            if (p[KEY_WIDGETS_JSON] != null) return@edit
+            val legacyId = p[KEY_WIDGET_ID] ?: -1
+            if (legacyId != -1) {
+                val migrated = listOf(
+                    MaskWidget(
+                        id = legacyId.toLong(),
+                        appWidgetId = legacyId,
+                        widthDp = p[KEY_WIDTH_DP] ?: 240,
+                        heightDp = p[KEY_HEIGHT_DP] ?: 120,
+                        offsetXDp = p[KEY_OFFSET_X] ?: 0f,
+                        offsetYDp = p[KEY_OFFSET_Y] ?: 0f
+                    )
+                )
+                p[KEY_WIDGETS_JSON] = encodeWidgets(migrated)
+            }
         }
     }
 
-    suspend fun setOffsets(context: Context, xDp: Float, yDp: Float) {
-        context.dataStore.edit {
-            it[KEY_OFFSET_X] = xDp
-            it[KEY_OFFSET_Y] = yDp
+    suspend fun addWidget(context: Context, appWidgetId: Int, widthDp: Int, heightDp: Int) {
+        context.dataStore.edit { p ->
+            val current = currentWidgets(p)
+            if (current.any { it.appWidgetId == appWidgetId }) return@edit
+            val next = current + MaskWidget(
+                id = System.currentTimeMillis(),
+                appWidgetId = appWidgetId,
+                widthDp = widthDp.coerceIn(80, 800),
+                heightDp = heightDp.coerceIn(60, 800),
+                offsetXDp = (current.size * 12).toFloat(),
+                offsetYDp = (current.size * 12).toFloat()
+            )
+            p[KEY_WIDGETS_JSON] = encodeWidgets(next)
         }
     }
 
-    suspend fun setBurnIn(context: Context, enabled: Boolean, intervalSec: Int, shiftDp: Int) {
-        context.dataStore.edit {
-            it[KEY_BURN_IN_ENABLED] = enabled
-            it[KEY_BURN_IN_INTERVAL] = intervalSec.coerceIn(30, 600)
-            it[KEY_BURN_IN_SHIFT] = shiftDp.coerceIn(2, 24)
+    suspend fun updateWidget(context: Context, id: Long, transform: (MaskWidget) -> MaskWidget) {
+        context.dataStore.edit { p ->
+            val current = currentWidgets(p)
+            val next = current.map { if (it.id == id) transform(it) else it }
+            p[KEY_WIDGETS_JSON] = encodeWidgets(next)
         }
+    }
+
+    suspend fun removeWidget(context: Context, id: Long) {
+        context.dataStore.edit { p ->
+            val current = currentWidgets(p)
+            p[KEY_WIDGETS_JSON] = encodeWidgets(current.filterNot { it.id == id })
+        }
+    }
+
+    suspend fun removeWidgetByAppWidgetId(context: Context, appWidgetId: Int) {
+        context.dataStore.edit { p ->
+            val current = currentWidgets(p)
+            p[KEY_WIDGETS_JSON] = encodeWidgets(current.filterNot { it.appWidgetId == appWidgetId })
+        }
+    }
+
+    suspend fun setBurnIn(context: Context, enabled: Boolean) {
+        context.dataStore.edit { it[KEY_BURN_IN] = enabled }
     }
 
     suspend fun setShowHint(context: Context, show: Boolean) {
         context.dataStore.edit { it[KEY_SHOW_HINT] = show }
+    }
+
+    suspend fun setSetupScroll(context: Context, index: Int, offset: Int) {
+        context.dataStore.edit {
+            it[KEY_SETUP_SCROLL_INDEX] = max(0, index)
+            it[KEY_SETUP_SCROLL_OFFSET] = max(0, offset)
+        }
+    }
+
+    suspend fun setMaskScrollY(context: Context, y: Int) {
+        context.dataStore.edit { it[KEY_MASK_SCROLL_Y] = max(0, y) }
+    }
+
+    private fun currentWidgets(p: androidx.datastore.preferences.core.Preferences): List<MaskWidget> {
+        val parsed = parseWidgets(p[KEY_WIDGETS_JSON])
+        if (parsed.isNotEmpty()) return parsed
+        val legacyId = p[KEY_WIDGET_ID] ?: -1
+        return if (legacyId != -1) {
+            listOf(
+                MaskWidget(
+                    id = legacyId.toLong(),
+                    appWidgetId = legacyId,
+                    widthDp = p[KEY_WIDTH_DP] ?: 240,
+                    heightDp = p[KEY_HEIGHT_DP] ?: 120,
+                    offsetXDp = p[KEY_OFFSET_X] ?: 0f,
+                    offsetYDp = p[KEY_OFFSET_Y] ?: 0f
+                )
+            )
+        } else emptyList()
+    }
+
+    private fun parseWidgets(raw: String?): List<MaskWidget> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val appWidgetId = o.optInt("appWidgetId", -1)
+                    if (appWidgetId == -1) continue
+                    add(
+                        MaskWidget(
+                            id = o.optLong("id", appWidgetId.toLong()),
+                            appWidgetId = appWidgetId,
+                            widthDp = o.optInt("widthDp", 240).coerceIn(80, 800),
+                            heightDp = o.optInt("heightDp", 120).coerceIn(60, 800),
+                            offsetXDp = o.optDouble("offsetXDp", 0.0).toFloat(),
+                            offsetYDp = o.optDouble("offsetYDp", 0.0).toFloat()
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeWidgets(widgets: List<MaskWidget>): String {
+        val arr = JSONArray()
+        widgets.forEach { w ->
+            arr.put(
+                JSONObject()
+                    .put("id", w.id)
+                    .put("appWidgetId", w.appWidgetId)
+                    .put("widthDp", w.widthDp)
+                    .put("heightDp", w.heightDp)
+                    .put("offsetXDp", w.offsetXDp.toDouble())
+                    .put("offsetYDp", w.offsetYDp.toDouble())
+            )
+        }
+        return arr.toString()
     }
 }
