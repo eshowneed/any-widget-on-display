@@ -1,12 +1,12 @@
-﻿# OLED Widget Mask
+# OLED Widget Mask
 
 [![Build Debug APK](https://github.com/eshowneed/oled-widget-mask-debug/actions/workflows/build-apk.yml/badge.svg)](https://github.com/eshowneed/oled-widget-mask-debug/actions/workflows/build-apk.yml)
 
-A lightweight native Android app (Kotlin + Jetpack Compose) that displays **one user-selected Android AppWidget** on a pure pitch-black (<code>#000000</code>) canvas. On OLED/AMOLED panels, black pixels are not powered, so unused screen area is effectively turned off while the widget remains visible.
+A lightweight native Android app (Kotlin + Jetpack Compose) that displays **as many user-selected Android AppWidgets as you want** on a pure pitch-black (<code>#000000</code>) canvas. On OLED/AMOLED panels, black pixels are not powered, so unused screen area is effectively turned off while the widgets remain visible.
 
 **Repository:** https://github.com/eshowneed/oled-widget-mask-debug  
-**Latest successful build:** run #3, commit <code>7bd253a</code> — [view run](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622)  
-**APK artifact:** [oled-widget-mask-debug-apk](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622/artifacts/16868764585)
+**Latest successful build:** run #33, commit <code>5663334</code> — [view run](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796)  
+**APK artifact:** [oled-widget-mask-debug-apk](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796/artifacts/17070988342)
 
 ---
 
@@ -16,8 +16,8 @@ A lightweight native Android app (Kotlin + Jetpack Compose) that displays **one 
 | --- | --- |
 | Source code | https://github.com/eshowneed/oled-widget-mask-debug |
 | All Actions runs | https://github.com/eshowneed/oled-widget-mask-debug/actions |
-| Successful build #3 | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622 |
-| Direct APK artifact | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622/artifacts/16868764585 |
+| Successful build #33 | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796 |
+| Direct APK artifact | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796/artifacts/17070988342 |
 | Workflow file | https://github.com/eshowneed/oled-widget-mask-debug/blob/main/.github/workflows/build-apk.yml |
 
 Artifacts may expire after a period of time. If the direct artifact link no longer works, rerun the workflow and download the fresh artifact.
@@ -28,8 +28,8 @@ Artifacts may expire after a period of time. If the direct artifact link no long
 
 The app is a minimal AppWidget host with two display modes:
 
-1. **Fullscreen mask (recommended):** a dedicated activity renders a solid black canvas, hides status/navigation bars, and shows only the selected widget. This is the mode that gives the best OLED pixel-off effect.
-2. **Overlay mode (optional):** a foreground service draws the same black canvas + widget over other apps using <code>SYSTEM_ALERT_WINDOW</code>. This requires the user-granted “Display over other apps” permission and cannot hide Android system bars.
+1. **Fullscreen mask (recommended):** a dedicated activity renders a solid black canvas, hides status/navigation bars, and shows all configured widgets on a scrollable canvas. This is the mode that gives the best OLED pixel-off effect.
+2. **Overlay mode (optional):** a foreground service draws the same black canvas + configured widgets over other apps using <code>SYSTEM_ALERT_WINDOW</code>. This requires the user-granted “Display over other apps” permission and cannot hide Android system bars.
 
 The app does not force third-party widgets to be black or transparent; it keeps its own host view background transparent so the widget can draw with as few lit pixels as possible.
 
@@ -44,7 +44,7 @@ The app does not force third-party widgets to be black or transparent; it keeps 
 - Handles bind permission with <code>ACTION_APPWIDGET_BIND</code>.
 - Handles widget configuration activities with <code>ACTION_APPWIDGET_CONFIGURE</code>.
 - Applies widget size hints including <code>OPTION_APPWIDGET_MIN_WIDTH/HEIGHT</code>, max sizes, and <code>OPTION_APPWIDGET_SIZES</code> for responsive widgets.
-- Persists the selected widget ID, size, offset, burn-in settings, and hint visibility with Preferences DataStore.
+- Persists the full widget list (each widget ID, size, and offsets), burn-in settings, hint visibility, and setup/mask scroll positions with Preferences DataStore. Legacy single-widget settings are migrated automatically.
 
 ### True OLED pixel-off rendering
 
@@ -56,7 +56,7 @@ The app does not force third-party widgets to be black or transparent; it keeps 
 
 ### Burn-in protection
 
-- Subtle periodic pixel-shift moves the widget by a few dp.
+- Subtle periodic pixel-shift moves all widgets together, mostly horizontally with only a small vertical component.
 - Default: every 90 seconds, 6 dp.
 - Configurable interval: 30–300 seconds.
 - Configurable shift: 2–20 dp.
@@ -75,19 +75,20 @@ The app does not force third-party widgets to be black or transparent; it keeps 
 
 Setup screen controls:
 
-- Pick / remove widget.
-- Width and height sliders.
-- Horizontal and vertical offset sliders.
+- Add, pick, select, and remove widgets (unlimited).
+- Per-widget width and height sliders.
+- Per-widget horizontal and vertical offset sliders.
 - Reset position.
-- Burn-in enable toggle, interval, and shift amount.
+- Burn-in enable toggle, interval, and shift amount (global).
 - Exit-hint toggle.
 - Live preview on black background.
 - Open fullscreen mask.
 - Start overlay mode.
+- The setup list scrolls and restores its last scroll position when you return.
 
 Exit mechanisms:
 
-- Fullscreen mask: double-tap anywhere to exit; Back also exits the activity. Long-press the widget to show an edit frame (drag to reposition, drag corner handle to resize/crop), tap outside the widget to lock.
+- Fullscreen mask: double-tap empty space to exit; Back also exits the activity. Long-press a widget to show its edit frame (drag to reposition, drag the bottom-right handle to resize/crop), tap empty space to lock/deselect. Add and delete actions are available on the mask. Vertical scrolling is available, and its position is remembered after exit and re-entry.
 - Overlay: double-tap on the overlay, or use the **Hide overlay** notification action.
 
 ---
@@ -96,8 +97,8 @@ Exit mechanisms:
 
 ### Download the built debug APK
 
-1. Open the [successful GitHub Actions run #3](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622).
-2. Scroll to **Artifacts** and download **oled-widget-mask-debug-apk**, or use the [direct artifact link](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49522848622/artifacts/16868764585).
+1. Open the [successful GitHub Actions run #33](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796).
+2. Scroll to **Artifacts** and download **oled-widget-mask-debug-apk**, or use the [direct artifact link](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796/artifacts/17070988342).
 3. Unzip the artifact.
 4. The APK is <code>app-debug.apk</code>.
 5. Copy it to your Android device and install it. You will need to allow installation from unknown sources for the file manager, browser, or transfer app you use.
@@ -344,5 +345,7 @@ Run #3 succeeded and produced the APK artifact linked above. Current workflow wa
 ## License
 
 No license has been specified in this repository. Add a <code>LICENSE</code> file if you want to define reuse terms.
+
+
 
 
