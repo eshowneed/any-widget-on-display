@@ -5,8 +5,8 @@
 A lightweight native Android app (Kotlin + Jetpack Compose) that displays **as many user-selected Android AppWidgets as you want** on a pure pitch-black (<code>#000000</code>) canvas. On OLED/AMOLED panels, black pixels are not powered, so unused screen area is effectively turned off while the widgets remain visible.
 
 **Repository:** https://github.com/eshowneed/oled-widget-mask-debug  
-**Latest successful build:** run #33, commit <code>5663334</code> — [view run](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796)  
-**APK artifact:** [oled-widget-mask-debug-apk](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796/artifacts/17070988342)
+**Latest successful build:** run #44, commit <code>75f35b1</code> — [view run](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086)  
+**APK artifact:** [oled-widget-mask-debug-apk](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086/artifacts/17095818872)
 
 ---
 
@@ -16,8 +16,8 @@ A lightweight native Android app (Kotlin + Jetpack Compose) that displays **as m
 | --- | --- |
 | Source code | https://github.com/eshowneed/oled-widget-mask-debug |
 | All Actions runs | https://github.com/eshowneed/oled-widget-mask-debug/actions |
-| Successful build #33 | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796 |
-| Direct APK artifact | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796/artifacts/17070988342 |
+| Successful build #44 | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086 |
+| Direct APK artifact | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086/artifacts/17095818872 |
 | Workflow file | https://github.com/eshowneed/oled-widget-mask-debug/blob/main/.github/workflows/build-apk.yml |
 
 Artifacts may expire after a period of time. If the direct artifact link no longer works, rerun the workflow and download the fresh artifact.
@@ -97,8 +97,8 @@ Exit mechanisms:
 
 ### Download the built debug APK
 
-1. Open the [successful GitHub Actions run #33](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796).
-2. Scroll to **Artifacts** and download **oled-widget-mask-debug-apk**, or use the [direct artifact link](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/49954470796/artifacts/17070988342).
+1. Open the [successful GitHub Actions run #44](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086).
+2. Scroll to **Artifacts** and download **oled-widget-mask-debug-apk**, or use the [direct artifact link](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086/artifacts/17095818872).
 3. Unzip the artifact.
 4. The APK is <code>app-debug.apk</code>.
 5. Copy it to your Android device and install it. You will need to allow installation from unknown sources for the file manager, browser, or transfer app you use.
