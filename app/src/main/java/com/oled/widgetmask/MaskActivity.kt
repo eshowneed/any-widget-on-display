@@ -11,9 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -179,55 +179,37 @@ private fun MaskScreen(
                     .fillMaxWidth()
                     .height(canvasHeight)
                     .background(Color.Black)
-                    .then(
-                        if (editMode) {
-                            Modifier.pointerInput(editMode, widgets, p?.burnInEnabled, nudgeIndex) {
+            ) {
+                // In edit mode, capture taps on empty canvas to deselect/lock.
+                if (editMode) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .pointerInput(editMode) {
                                 detectTapGestures(
-                                    onTap = { offset ->
-                                        val x = with(density) { offset.x.toDp().value }
-                                        val y = with(density) { offset.y.toDp().value }
-                                        val hit = widgets.lastOrNull { w ->
-                                            val nx = if (p?.burnInEnabled == true) horizontalNudgeDp else 0
-                                            val ny = if (p?.burnInEnabled == true) verticalNudgeDp else 0
-                                            val left = w.offsetXDp + nx
-                                            val top = w.offsetYDp + ny
-                                            x >= left && x <= left + w.widthDp && y >= top && y <= top + w.heightDp
-                                        }
-                                        selectedId = hit?.id
-                                        if (hit == null) editMode = false
-                                    },
-                                    onLongPress = { offset ->
-                                        val x = with(density) { offset.x.toDp().value }
-                                        val y = with(density) { offset.y.toDp().value }
-                                        val hit = widgets.lastOrNull { w ->
-                                            val nx = if (p?.burnInEnabled == true) horizontalNudgeDp else 0
-                                            val ny = if (p?.burnInEnabled == true) verticalNudgeDp else 0
-                                            val left = w.offsetXDp + nx
-                                            val top = w.offsetYDp + ny
-                                            x >= left && x <= left + w.widthDp && y >= top && y <= top + w.heightDp
-                                        }
-                                        if (hit != null) {
-                                            selectedId = hit.id
-                                            editMode = true
-                                        }
+                                    onTap = {
+                                        selectedId = null
+                                        editMode = false
                                     },
                                     onDoubleTap = { onExit() }
                                 )
                             }
-                        } else {
-                            // In view mode don't steal scroll; double-tap exit is on top bar / back.
-                            Modifier
-                        }
                     )
-            ) {
+                }
+
                 widgets.forEach { widget ->
                     key(widget.id, widget.appWidgetId) {
                         MaskWidgetItem(
                             hostManager = hostManager,
                             widget = widget,
                             selected = editMode && widget.id == selectedId,
+                            editMode = editMode,
                             nudgeX = if (p?.burnInEnabled == true) horizontalNudgeDp else 0,
                             nudgeY = if (p?.burnInEnabled == true) verticalNudgeDp else 0,
+                            onSelect = {
+                                selectedId = widget.id
+                                editMode = true
+                            },
                             onMove = { dx, dy ->
                                 scope.launch {
                                     MaskPrefsRepo.updateWidget(context, widget.id) {
@@ -253,8 +235,8 @@ private fun MaskScreen(
 
         if (p?.showHint == true) {
             Text(
-                text = if (editMode) "Drag to move. Bottom-right handle to resize. Tap empty: lock. Double-tap: exit."
-                else "Scroll to view. Tap Edit to move/resize. Double-tap top bar: exit.",
+                text = if (editMode) "Edit mode: drag to move, corner square to resize. Tap empty to lock."
+                else "Scroll to view. Tap Edit to move/resize. Back or Exit to leave.",
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 color = Color(0xFF222222),
                 style = MaterialTheme.typography.labelSmall
@@ -277,7 +259,6 @@ private fun MaskScreen(
                         MaskPrefsRepo.removeWidget(context, target.id)
                         hostManager.deleteId(target.appWidgetId)
                         selectedId = null
-                        editMode = widgets.size > 1
                     }
                 }
                 MaskAction("Done") {
@@ -298,8 +279,10 @@ private fun BoxScope.MaskWidgetItem(
     hostManager: WidgetHostManager,
     widget: MaskWidget,
     selected: Boolean,
+    editMode: Boolean,
     nudgeX: Int,
     nudgeY: Int,
+    onSelect: () -> Unit,
     onMove: (dxDp: Float, dyDp: Float) -> Unit,
     onResize: (dwDp: Float, dhDp: Float) -> Unit
 ) {
@@ -314,12 +297,15 @@ private fun BoxScope.MaskWidgetItem(
         onDispose { }
     }
 
+    val xDp = widget.offsetXDp + nudgeX
+    val yDp = widget.offsetYDp + nudgeY
+
     if (hostView == null) {
         Text(
             text = "Missing widget #${widget.appWidgetId}. Open setup to re-add.",
             modifier = Modifier
-                .align(Alignment.Center)
-                .offset { IntOffset(widget.offsetXDp.dp.roundToPx(), widget.offsetYDp.dp.roundToPx()) }
+                .align(Alignment.TopStart)
+                .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
                 .padding(24.dp),
             color = Color(0xFF444444),
             style = MaterialTheme.typography.bodyMedium
@@ -327,10 +313,8 @@ private fun BoxScope.MaskWidgetItem(
         return
     }
 
-    val xDp = widget.offsetXDp + nudgeX
-    val yDp = widget.offsetYDp + nudgeY
     val framePadding = 10.dp
-    val handleSize = 22.dp
+    val handleSize = 28.dp
 
     Box(
         modifier = Modifier
@@ -368,20 +352,33 @@ private fun BoxScope.MaskWidgetItem(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(2.dp)
-                        .pointerInput(widget.id) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                val dxDp = with(density) { dragAmount.x.toDp().value }
-                                val dyDp = with(density) { dragAmount.y.toDp().value }
-                                onMove(dxDp, dyDp)
+            // In edit mode, capture gestures above the widget view.
+            if (editMode) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .pointerInput(widget.id) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val dxDp = with(density) { dragAmount.x.toDp().value }
+                                    val dyDp = with(density) { dragAmount.y.toDp().value }
+                                    onMove(dxDp, dyDp)
+                                }
                             }
-                        }
-                )
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .pointerInput(widget.id) {
+                                detectTapGestures(
+                                    onTap = { onSelect() },
+                                    onLongPress = { onSelect() }
+                                )
+                            }
+                    )
+                }
             }
         }
 
@@ -410,5 +407,3 @@ private fun MaskAction(label: String, onClick: () -> Unit) {
         Text(label, color = Color(0xFF4A90E2), style = MaterialTheme.typography.labelSmall)
     }
 }
-
-
