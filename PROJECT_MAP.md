@@ -35,9 +35,8 @@ Support multiple mask widgets (unlimited) with independent position/size, manage
 - [x] M3: Setup screen multi-widget UI + scroll restore.
 - [x] M4: MaskActivity multi-widget render/edit/delete/add + horizontal burn-in + mask scroll restore.
 - [x] M5: Overlay service compile-safe adaptation (renders widget list).
-- [ ] M6: Build verification (Actions) + APK download after compile fixes.
+- [x] M6: Build verification (Actions run #44) + APK download.
 
 ## Orphans & Pending
-- Code committed to `main`; first CI runs failed on two compile errors (`MainActivity.kt` call site, `SetupScreen.kt` missing `installedProviders()` call), now fixed and awaiting rebuild.
 - On-device verification by user required (add multiple widgets, scroll persistence in setup+mask, move/resize/delete, double-tap exit, burn-in horizontal).
 
