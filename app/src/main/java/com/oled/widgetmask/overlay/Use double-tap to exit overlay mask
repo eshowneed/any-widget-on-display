@@ -1,4 +1,4 @@
-﻿package com.oled.widgetmask.overlay
+package com.oled.widgetmask.overlay
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -126,15 +126,9 @@ class MaskOverlayService : Service() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK) // Pure black: OLED pixels off.
             isClickable = true
-            isLongClickable = true
-            // Long-press anywhere to close the overlay (reliable exit without visible controls).
-            setOnLongClickListener {
-                stopSelf()
-                true
-            }
         }
 
-        // Also support double-tap as a secondary exit gesture.
+        // Double-tap anywhere to close the overlay.
         root.setOnTouchListener(object : View.OnTouchListener {
             private var lastTap = 0L
             override fun onTouch(v: View, event: MotionEvent): Boolean {
@@ -146,7 +140,7 @@ class MaskOverlayService : Service() {
                     }
                     lastTap = now
                 }
-                return false // allow long-press to be detected too
+                return true
             }
         })
 
@@ -348,3 +342,4 @@ class MaskOverlayService : Service() {
     private fun pendingIntentFlags(): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
 }
+
