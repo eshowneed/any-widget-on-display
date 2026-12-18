@@ -99,7 +99,7 @@ class WidgetHostManager(private val context: Context) {
  * their apps. All mask gestures are handled by Compose above the view.
  */
 private class MaskAppWidgetHost(context: Context) : AppWidgetHost(context, MASK_HOST_ID) {
-    override fun onCreateView(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo?): View {
+    override fun onCreateView(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo?): AppWidgetHostView {
         return MaskAppWidgetHostView(context)
     }
 }
