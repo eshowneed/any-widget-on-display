@@ -193,6 +193,12 @@ fun SetupScreen(
                 .padding(padding)
                 .padding(16.dp)
         ) {
+            Text(
+                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
             Text("1) Pick widgets", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -310,24 +316,9 @@ fun SetupScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Show mask hint")
-                            Text("Tiny hint text in the mask (bottom-left).", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Switch(
-                            checked = p?.showHint ?: true,
-                            onCheckedChange = { checked -> scope.launch { MaskPrefsRepo.setShowHint(context, checked) } }
-                        )
-                    }
-
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "Tip: In mask, long-press a widget to move/resize it. Tap empty space to lock. Double-tap empty space to exit. Use 'Add widget' to place more widgets.",
+                        "Tip: In mask, long-press empty space or a widget to edit. Drag a selected widget to move it, and drag the blue corner handle to resize. Tap empty space to lock; double-tap empty space to exit. Add and remove widgets here in setup.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(24.dp))
