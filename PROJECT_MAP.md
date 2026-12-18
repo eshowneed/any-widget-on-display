@@ -1,4 +1,4 @@
-# PROJECT_MAP.md
+﻿# PROJECT_MAP.md
 
 ## Goal
 Support multiple mask widgets (unlimited) with independent position/size, managed from setup and mask. Fullscreen-only for v1.
@@ -8,7 +8,7 @@ Support multiple mask widgets (unlimited) with independent position/size, manage
 - Keep toolchain unchanged (AGP 8.5.2 / Gradle 8.7 / Kotlin 1.9.24 / Compose BOM 2024.06.00 / compileSdk 34) for no-regression.
 - Unlimited widgets; setup list scrolls and remembers last scroll position.
 - One global burn-in setting; movement horizontal only, vertical movement small.
-- Gestures: long-press widget => edit frame (move/resize); tap empty => lock/deselect; double-tap empty => exit. Widget touches used for edit/exit (not forwarded).
+- Gestures: view mode scrolls and widget touches are not forwarded; tap **Edit** => edit mode (scroll paused), tap widget => select frame, drag to move, drag corner handle to resize; tap empty or **Done** => lock/deselect; double-tap empty in edit mode => exit.
 - Fullscreen mask only for v1 (overlay keeps existing single-behavior minimal; no multi-widget UI work beyond not breaking compile).
 - Add/remove on setup and on mask.
 
@@ -36,7 +36,8 @@ Support multiple mask widgets (unlimited) with independent position/size, manage
 - [x] M4: MaskActivity multi-widget render/edit/delete/add + horizontal burn-in + mask scroll restore.
 - [x] M5: Overlay service compile-safe adaptation (renders widget list).
 - [x] M6: Build verification (Actions run #44) + APK download.
+- [x] M7: Fix compile errors from runs #46–#53 (`matchParentSize` → `fillMaxSize`, `onCreateView` returns `AppWidgetHostView`), build green on Actions run #55 (`847360f`), download APK as `app-debug-run55-847360f-2026-12-18.apk`.
 
 ## Orphans & Pending
-- On-device verification by user required (add multiple widgets, scroll persistence in setup+mask, move/resize/delete, double-tap exit, burn-in horizontal).
+- On-device verification by user required: view-mode scrolling, no app launch on widget tap, explicit **Edit** mode selection/move/resize, tap-empty/**Done** lock, Add/Delete, double-tap exit, setup+mask scroll persistence, burn-in horizontal.
 

@@ -1,12 +1,13 @@
-# OLED Widget Mask
+﻿# OLED Widget Mask
 
 [![Build Debug APK](https://github.com/eshowneed/oled-widget-mask-debug/actions/workflows/build-apk.yml/badge.svg)](https://github.com/eshowneed/oled-widget-mask-debug/actions/workflows/build-apk.yml)
 
 A lightweight native Android app (Kotlin + Jetpack Compose) that displays **as many user-selected Android AppWidgets as you want** on a pure pitch-black (<code>#000000</code>) canvas. On OLED/AMOLED panels, black pixels are not powered, so unused screen area is effectively turned off while the widgets remain visible.
 
 **Repository:** https://github.com/eshowneed/oled-widget-mask-debug  
-**Latest successful build:** run #44, commit <code>75f35b1</code> — [view run](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086)  
-**APK artifact:** [oled-widget-mask-debug-apk](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086/artifacts/17095818872)
+**Latest APK build:** run #55, commit <code>847360f</code> — [view run](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031)  
+**APK artifact:** [oled-widget-mask-debug-apk](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031/artifacts/17204804546)  
+**APK version:** <code>1.2-multiwidget-fix3</code> (versionCode 4)
 
 ---
 
@@ -16,8 +17,8 @@ A lightweight native Android app (Kotlin + Jetpack Compose) that displays **as m
 | --- | --- |
 | Source code | https://github.com/eshowneed/oled-widget-mask-debug |
 | All Actions runs | https://github.com/eshowneed/oled-widget-mask-debug/actions |
-| Successful build #44 | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086 |
-| Direct APK artifact | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086/artifacts/17095818872 |
+| APK build #55 | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031 |
+| Direct APK artifact | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031/artifacts/17204804546 |
 | Workflow file | https://github.com/eshowneed/oled-widget-mask-debug/blob/main/.github/workflows/build-apk.yml |
 
 Artifacts may expire after a period of time. If the direct artifact link no longer works, rerun the workflow and download the fresh artifact.
@@ -88,7 +89,7 @@ Setup screen controls:
 
 Exit mechanisms:
 
-- Fullscreen mask: double-tap empty space to exit; Back also exits the activity. Long-press a widget to show its edit frame (drag to reposition, drag the bottom-right handle to resize/crop), tap empty space to lock/deselect. Add and delete actions are available on the mask. Vertical scrolling is available, and its position is remembered after exit and re-entry.
+- Fullscreen mask: in view mode the widget canvas scrolls and widget touches do not launch the widget's app; use **Back** or the **Exit** button to leave. Tap **Edit** to enter edit mode (scrolling is paused): tap a widget to select it, drag it to reposition, and drag the bottom-right blue handle to resize. Tap empty space or **Done** to lock/deselect; **Add** and **Delete** are available while editing. Double-tap empty space in edit mode also exits the mask. Scroll position is remembered after exit and re-entry.
 - Overlay: double-tap on the overlay, or use the **Hide overlay** notification action.
 
 ---
@@ -97,10 +98,10 @@ Exit mechanisms:
 
 ### Download the built debug APK
 
-1. Open the [successful GitHub Actions run #44](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086).
-2. Scroll to **Artifacts** and download **oled-widget-mask-debug-apk**, or use the [direct artifact link](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50014095086/artifacts/17095818872).
+1. Open the [APK build #55](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031).
+2. Scroll to **Artifacts** and download **oled-widget-mask-debug-apk**, or use the [direct artifact link](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031/artifacts/17204804546).
 3. Unzip the artifact.
-4. The APK is <code>app-debug.apk</code>.
+4. The APK is <code>app-debug.apk</code>. A locally renamed copy is also available as <code>app-debug-run55-847360f-2026-12-18.apk</code>.
 5. Copy it to your Android device and install it. You will need to allow installation from unknown sources for the file manager, browser, or transfer app you use.
 
 ### Rebuild the APK
@@ -255,7 +256,7 @@ The fullscreen mask activity mode does **not** require overlay permission.
 5. Adjust width, height, and position. Use the preview to check the result.
 6. Enable or adjust burn-in protection if desired.
 7. Tap **Open mask (fullscreen activity)** for the best OLED result.
-8. Double-tap anywhere on the black screen to return to settings. Long-press the widget to show an adjustment frame for moving/resizing/cropping.
+8. In the mask, scroll to view widgets. Tap **Edit**, then tap a widget to show its adjustment frame for moving/resizing. Tap empty space or **Done** to lock; use **Back**, **Exit**, or double-tap empty space in edit mode to return to settings.
 9. Optional: grant “Display over other apps” and tap **Show as overlay**.
 
 For best results, choose a widget that supports a transparent or dark background. The app cannot change a third-party widget's internal theme.
@@ -266,7 +267,7 @@ For best results, choose a widget that supports a transparent or dark background
 
 | Mode | Requires overlay permission | Hides system bars | Best for OLED pixel-off | Exit |
 | --- | --- | --- | --- | --- |
-| Fullscreen mask activity | No | Yes | Yes | Double-tap, Back (long-press widget for edit frame) |
+| Fullscreen mask activity | No | Yes | Yes | Back, Exit, or double-tap empty space in edit mode; tap Edit to select/move/resize widgets |
 | Overlay service | Yes | No | Partial | Double-tap, notification action |
 
 Important: an Android overlay cannot reliably hide the status bar or navigation bar. Use the fullscreen activity mode when the goal is to turn off as many pixels as possible.
@@ -317,18 +318,19 @@ Important: an Android overlay cannot reliably hide the status bar or navigation 
 
 ## Manual test checklist
 
-- Install the debug APK on an OLED device.
+- Install the debug APK (<code>app-debug-run55-847360f-2026-12-18.apk</code>) on an OLED device.
 - Pick a widget with no configuration screen; confirm preview and mask rendering.
 - Pick a widget with a configuration screen; confirm configure flow completes.
 - Confirm the mask background is pure black and system bars are hidden.
-- Confirm double-tap exits the mask.
-- Confirm Back exits the mask activity.
-- Adjust size and offsets; reopen mask and confirm the widget position.
+- In view mode, confirm the widget list scrolls and tapping a widget does **not** open the widget's own app.
+- Tap **Edit**, tap a widget, drag it, and drag the blue corner handle to resize; confirm no external app launches.
+- Tap empty space or **Done** to leave edit mode; confirm scrolling works again.
+- Confirm double-tap empty space in edit mode, **Exit**, and **Back** all leave the mask.
+- Adjust size and offsets; reopen mask and confirm the widget position and scroll position are restored.
 - Enable burn-in shift and confirm the widget moves slightly after the configured interval.
-- Rotate the device and confirm the widget re-layouts.
+- Add and delete widgets from the mask while editing; confirm the “no widget” message appears after deleting the last one.
 - Grant overlay permission and confirm overlay mode starts with a notification.
 - Confirm the notification **Hide overlay** action stops the overlay.
-- Remove the widget and confirm the mask shows the “no widget” message.
 
 ---
 
@@ -338,7 +340,7 @@ The first workflow run failed because <code>android-actions/setup-android@v3</co
 
 The second run failed because the hosted runner stopped the Gradle daemon for garbage-collection thrashing. The workflow was updated to set <code>GRADLE_OPTS</code> with a 2048 MB heap and run Gradle with <code>--no-daemon</code>.
 
-Run #3 succeeded and produced the APK artifact linked above. Current workflow warnings are non-blocking action/runtime deprecation warnings.
+Run #3 succeeded and produced an APK artifact. After the multi-widget interaction changes, runs #46–#53 failed at `compileDebugKotlin`: `matchParentSize` was not available in the pinned Compose BOM, and `AppWidgetHost.onCreateView` must return `AppWidgetHostView`. Commits `3361949` and `847360f` fixed those errors; **run #55 is green** and produced the APK artifact linked above. Current workflow warnings are non-blocking action/runtime deprecation warnings.
 
 ---
 
