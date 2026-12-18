@@ -19,10 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -131,15 +128,6 @@ class MaskOverlayService : Service() {
                                 }
                             }
                         }
-                    }
-
-                    if (p?.showHint == true) {
-                        Text(
-                            text = "Double-tap to close overlay.",
-                            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-                            color = Color(0xFF222222),
-                            style = MaterialTheme.typography.labelSmall
-                        )
                     }
                 }
             }
