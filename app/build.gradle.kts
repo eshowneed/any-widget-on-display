@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.3.1-scroll-fix"
+        versionCode = 7
+        versionName = "1.4-picker-crop-style"
 
         vectorDrawables {
             useSupportLibrary = true
