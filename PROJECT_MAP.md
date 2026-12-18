@@ -38,6 +38,18 @@ Support multiple mask widgets (unlimited) with independent position/size, manage
 - [x] M6: Build verification (Actions run #44) + APK download.
 - [x] M7: Fix compile errors from runs #46–#53 (`matchParentSize` → `fillMaxSize`, `onCreateView` returns `AppWidgetHostView`), build green on Actions run #55 (`847360f`), download APK as `app-debug-run55-847360f-2026-12-18.apk`.
 
+## Scroll restore fix (2026-12-18)
+- Cause: run #67 (`1a820e7`) keyed restore on all prefs, so burn-in/widget updates re-ran restore and raced `scrollState.maxValue`.
+- Fix pushed to GitHub `main`: `64e417a` version bump (`1.3.1-scroll-fix`, versionCode 6), `f6c3e99` (`MaskActivity.kt`: restore once on `(p != null)` + wait for measurable max + `scrollTo` clamp; persist only after `restoredScroll`).
+- Build verified: GitHub Actions run **#70** (`f6c3e99`) green; APK artifact `oled-widget-mask-debug-apk`.
+
+## Picker / crop / styling update (2026-12-18, local work)
+- `MaskPrefs.kt`: `MaskWidget` gained normalized crop (`cropX/cropY/cropWidth/cropHeight`, defaults = full) and `backgroundMode` (0 original / 1 transparent / 2 black) + `forceWhiteText`; JSON parse/encode extended, old data keeps defaults.
+- `WidgetHostManager.kt`: `applyWidgetStyle` re-applies black/transparent background and white text after each RemoteViews update; restores originals when disabled.
+- `MaskActivity.kt`: red **X** on the selected widget in edit mode removes it; crop rendered by zoom/pan (`graphicsLayer`, pivot 0) inside a clipped box; scroll-restore logic untouched.
+- `SetupScreen.kt`: picker searchable + grouped by app; selected widget has **Crop & styling** dialog (live preview, draggable crop rect, sliders, background modes, white text).
+- `app/build.gradle.kts`: versionCode 7 / `1.4-picker-crop-style`. `applicationId` unchanged; CI restores stable debug keystore from `DEBUG_KEYSTORE_BASE64`, so APK updates over the previous install.
+
 ## Orphans & Pending
-- On-device verification by user required: view-mode scrolling, no app launch on widget tap, explicit **Edit** mode selection/move/resize, tap-empty/**Done** lock, Add/Delete, double-tap exit, setup+mask scroll persistence, burn-in horizontal.
+- On-device verification by user required: mask scroll persistence after exit/re-entry, view-mode scrolling, no app launch on widget tap, explicit **Edit** mode selection/move/resize, red **X** removal, crop region correctness, black/transparent/white-text styling on real widgets, picker grouping/search, tap-empty lock, double-tap exit, setup+mask scroll persistence, burn-in horizontal, and update-over-existing-install (same signature).
 

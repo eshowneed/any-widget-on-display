@@ -5,9 +5,9 @@
 A lightweight native Android app (Kotlin + Jetpack Compose) that displays **as many user-selected Android AppWidgets as you want** on a pure pitch-black (<code>#000000</code>) canvas. On OLED/AMOLED panels, black pixels are not powered, so unused screen area is effectively turned off while the widgets remain visible.
 
 **Repository:** https://github.com/eshowneed/oled-widget-mask-debug  
-**Latest APK build:** run #55, commit <code>847360f</code> — [view run](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031)  
-**APK artifact:** [oled-widget-mask-debug-apk](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031/artifacts/17204804546)  
-**APK version:** <code>1.2-multiwidget-fix3</code> (versionCode 4)
+**Latest APK build:** run #70, commit <code>f6c3e99</code> — [view run](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50371397018)  
+**APK artifact:** [oled-widget-mask-debug-apk](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50371397018/artifacts/17260990347)  
+**APK version:** <code>1.3.1-scroll-fix</code> (versionCode 6)
 
 ---
 
@@ -17,8 +17,8 @@ A lightweight native Android app (Kotlin + Jetpack Compose) that displays **as m
 | --- | --- |
 | Source code | https://github.com/eshowneed/oled-widget-mask-debug |
 | All Actions runs | https://github.com/eshowneed/oled-widget-mask-debug/actions |
-| APK build #55 | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031 |
-| Direct APK artifact | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031/artifacts/17204804546 |
+| APK build #70 | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50371397018 |
+| Direct APK artifact | https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50371397018/artifacts/17260990347 |
 | Workflow file | https://github.com/eshowneed/oled-widget-mask-debug/blob/main/.github/workflows/build-apk.yml |
 
 Artifacts may expire after a period of time. If the direct artifact link no longer works, rerun the workflow and download the fresh artifact.
@@ -32,7 +32,7 @@ The app is a minimal AppWidget host with two display modes:
 1. **Fullscreen mask (recommended):** a dedicated activity renders a solid black canvas, hides status/navigation bars, and shows all configured widgets on a scrollable canvas. This is the mode that gives the best OLED pixel-off effect.
 2. **Overlay mode (optional):** a foreground service draws the same black canvas + configured widgets over other apps using <code>SYSTEM_ALERT_WINDOW</code>. This requires the user-granted “Display over other apps” permission and cannot hide Android system bars.
 
-The app does not force third-party widgets to be black or transparent; it keeps its own host view background transparent so the widget can draw with as few lit pixels as possible.
+By default the app leaves a third-party widget's own colors alone. Each widget can optionally be styled for OLED: **black background** (most reliable), **transparent background**, and **force white text**. These are best-effort view-tree overrides; some widgets repaint their own background or use custom rendering, so black is the recommended option when a widget has a bright background.
 
 ---
 
@@ -41,11 +41,10 @@ The app does not force third-party widgets to be black or transparent; it keeps 
 ### Widget picker and host
 
 - Uses <code>AppWidgetHost</code>, <code>AppWidgetManager</code>, and <code>AppWidgetHostView</code>.
-- Launches <code>ACTION_APPWIDGET_PICK</code> to select any installed widget.
-- Handles bind permission with <code>ACTION_APPWIDGET_BIND</code>.
-- Handles widget configuration activities with <code>ACTION_APPWIDGET_CONFIGURE</code>.
-- Applies widget size hints including <code>OPTION_APPWIDGET_MIN_WIDTH/HEIGHT</code>, max sizes, and <code>OPTION_APPWIDGET_SIZES</code> for responsive widgets.
-- Persists the full widget list (each widget ID, size, and offsets), burn-in settings, hint visibility, and setup/mask scroll positions with Preferences DataStore. Legacy single-widget settings are migrated automatically.
+- The in-app picker lists installed providers with **search** (widget name, app name, or component) and **groups them by the owning app**, instead of one flat unsorted list.
+- Enumerates installed providers directly and handles bind permission with <code>ACTION_APPWIDGET_BIND</code> and configuration with <code>ACTION_APPWIDGET_CONFIGURE</code>.
+- Applies widget size hints including <code>OPTION_APPWIDGET_MIN_WIDTH/HEIGHT</code> and max sizes.
+- Persists the full widget list (ID, size, offsets, crop rectangle, and per-widget styling), burn-in settings, hint visibility, and setup/mask scroll positions with Preferences DataStore. Legacy single-widget settings are migrated automatically, and new fields default to "full widget / original styling".
 
 ### True OLED pixel-off rendering
 
@@ -76,20 +75,19 @@ The app does not force third-party widgets to be black or transparent; it keeps 
 
 Setup screen controls:
 
-- Add, pick, select, and remove widgets (unlimited).
+- Add, pick, select, and remove widgets (unlimited); the picker is searchable and grouped by app.
 - Per-widget width and height sliders.
-- Per-widget horizontal and vertical offset sliders.
-- Reset position.
+- Per-widget horizontal and vertical offset sliders; reset position.
+- **Crop & styling** editor for the selected widget: drag a rectangle over a live preview (or use X/Y/W/H sliders) to choose the exact visible spot, then choose Original / Transparent / Black background and an optional force-white-text override.
 - Burn-in enable toggle, interval, and shift amount (global).
 - Exit-hint toggle.
-- Live preview on black background.
 - Open fullscreen mask.
 - Start overlay mode.
 - The setup list scrolls and restores its last scroll position when you return.
 
 Exit mechanisms:
 
-- Fullscreen mask: in view mode the widget canvas scrolls and widget touches do not launch the widget's app; use **Back** or the **Exit** button to leave. Tap **Edit** to enter edit mode (scrolling is paused): tap a widget to select it, drag it to reposition, and drag the bottom-right blue handle to resize. Tap empty space or **Done** to lock/deselect; **Add** and **Delete** are available while editing. Double-tap empty space in edit mode also exits the mask. Scroll position is remembered after exit and re-entry.
+- Fullscreen mask: in view mode the widget canvas scrolls and widget touches do not launch the widget's app; use **Back** or double-tap empty space to leave. Long-press empty space or a widget to enter edit mode (scrolling is paused): tap a widget to select it, drag it to reposition, drag the bottom-right blue handle to resize, and tap the red **X** in the top-right corner to remove that widget. Tap empty space to lock/deselect; double-tap empty space also exits the mask. Scroll position is remembered after exit and re-entry.
 - Overlay: double-tap on the overlay, or use the **Hide overlay** notification action.
 
 ---
@@ -98,10 +96,10 @@ Exit mechanisms:
 
 ### Download the built debug APK
 
-1. Open the [APK build #55](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031).
-2. Scroll to **Artifacts** and download **oled-widget-mask-debug-apk**, or use the [direct artifact link](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50248541031/artifacts/17204804546).
+1. Open the [APK build #70](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50371397018).
+2. Scroll to **Artifacts** and download **oled-widget-mask-debug-apk**, or use the [direct artifact link](https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50371397018/artifacts/17260990347).
 3. Unzip the artifact.
-4. The APK is <code>app-debug.apk</code>. A locally renamed copy is also available as <code>app-debug-run55-847360f-2026-12-18.apk</code>.
+4. The APK is <code>app-debug.apk</code>. Rename it locally, e.g. <code>app-debug-run70-f6c3e99-1.3.1-scroll-fix.apk</code>.
 5. Copy it to your Android device and install it. You will need to allow installation from unknown sources for the file manager, browser, or transfer app you use.
 
 ### Rebuild the APK
@@ -307,7 +305,9 @@ Important: an Android overlay cannot reliably hide the status bar or navigation 
 | “Pick widget” shows no widgets | Make sure widget-providing apps are installed and updated. |
 | Widget configuration was cancelled | Pick the widget again and complete its setup flow. |
 | Widget does not appear in mask | Reopen settings and confirm a widget is selected; remove/re-pick if needed. |
-| Widget has a bright background | Choose a dark/transparent widget or configure the widget itself if it offers a theme. |
+| Widget has a bright background | Open **Crop & styling** for that widget and choose **Black** background (most reliable); **Transparent** and white text are best-effort. |
+| Only part of a widget should be visible | Open **Crop & styling** and drag/resize the blue rectangle over the live preview, or use the X/Y/W/H sliders. |
+| Removed widget is still visible | Tap the red **X** while the widget is selected in mask edit mode, or use **Remove** in the setup list; reopen the mask if needed. |
 | Overlay button asks for permission | Enable **Display over other apps** for OLED Widget Mask, then tap again. |
 | Overlay cannot be hidden | Use the **Hide overlay** notification action or double-tap the overlay. |
 | APK install blocked | Enable install from unknown sources for the app you use to open the APK. |
@@ -318,7 +318,11 @@ Important: an Android overlay cannot reliably hide the status bar or navigation 
 
 ## Manual test checklist
 
-- Install the debug APK (<code>app-debug-run55-847360f-2026-12-18.apk</code>) on an OLED device.
+- Install the new debug APK (<code>1.4-picker-crop-style</code>, versionCode 7) **over the existing install** without uninstalling first (same package + same debug signing key).
+- Open the picker: confirm search filters by widget/app name and providers are grouped under app headers.
+- For a selected widget, open **Crop & styling**: drag/resize the blue rectangle (or sliders) to a partial region, choose **Black** background and **Force white text**, Apply, enter mask and confirm only that region is shown with dark background/white text.
+- In mask edit mode, long-press/select a widget and tap the red **X**; confirm that widget is removed and the app does not crash.
+- Enter mask, scroll down, exit, re-enter; confirm the mask scroll position is restored.
 - Pick a widget with no configuration screen; confirm preview and mask rendering.
 - Pick a widget with a configuration screen; confirm configure flow completes.
 - Confirm the mask background is pure black and system bars are hidden.
@@ -340,7 +344,7 @@ The first workflow run failed because <code>android-actions/setup-android@v3</co
 
 The second run failed because the hosted runner stopped the Gradle daemon for garbage-collection thrashing. The workflow was updated to set <code>GRADLE_OPTS</code> with a 2048 MB heap and run Gradle with <code>--no-daemon</code>.
 
-Run #3 succeeded and produced an APK artifact. After the multi-widget interaction changes, runs #46–#53 failed at `compileDebugKotlin`: `matchParentSize` was not available in the pinned Compose BOM, and `AppWidgetHost.onCreateView` must return `AppWidgetHostView`. Commits `3361949` and `847360f` fixed those errors; **run #55 is green** and produced the APK artifact linked above. Current workflow warnings are non-blocking action/runtime deprecation warnings.
+Run #3 succeeded and produced an APK artifact. After the multi-widget interaction changes, runs #46–#53 failed at `compileDebugKotlin`: `matchParentSize` was not available in the pinned Compose BOM, and `AppWidgetHost.onCreateView` must return `AppWidgetHostView`. Commits `3361949` and `847360f` fixed those errors; run #55 was green. Run #67 then failed after a mask-scroll restore regression; commits `64e417a` (version bump) and `f6c3e99` (restore once + persist after restore) fixed it; **run #70 is green** and produced the APK artifact linked above. Current workflow warnings are non-blocking action/runtime deprecation warnings.
 
 ---
 
