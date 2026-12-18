@@ -1,7 +1,6 @@
 package com.oled.widgetmask
 
 import android.appwidget.AppWidgetHostView
-import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -11,11 +10,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,7 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,11 +68,7 @@ class MaskActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
                     MaskScreen(
                         hostManager = hostManager,
-                        onExit = { finish() },
-                        onOpenSetup = {
-                            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
-                            finish()
-                        }
+                        onExit = { finish() }
                     )
                 }
             }
@@ -97,8 +89,7 @@ class MaskActivity : ComponentActivity() {
 @Composable
 private fun MaskScreen(
     hostManager: WidgetHostManager,
-    onExit: () -> Unit,
-    onOpenSetup: () -> Unit
+    onExit: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -179,22 +170,27 @@ private fun MaskScreen(
                     .height(canvasHeight)
                     .background(Color.Black)
             ) {
-                // In edit mode, capture taps on empty canvas to deselect/lock.
-                if (editMode) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(editMode) {
-                                detectTapGestures(
-                                    onTap = {
+                // No visible controls: gestures own the mask.
+                // View: long-press empty space enters edit mode; double-tap exits.
+                // Edit: tap empty space locks/deselects; double-tap exits.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(editMode) {
+                            detectTapGestures(
+                                onTap = if (editMode) {
+                                    {
                                         selectedId = null
                                         editMode = false
-                                    },
-                                    onDoubleTap = { onExit() }
-                                )
-                            }
-                    )
-                }
+                                    }
+                                } else null,
+                                onLongPress = if (!editMode) {
+                                    { editMode = true }
+                                } else null,
+                                onDoubleTap = { onExit() }
+                            )
+                        }
+                )
 
                 widgets.forEach { widget ->
                     key(widget.id, widget.appWidgetId) {
@@ -232,44 +228,6 @@ private fun MaskScreen(
             }
         }
 
-        if (p?.showHint == true) {
-            Text(
-                text = if (editMode) "Edit mode: drag to move, corner square to resize. Tap empty to lock."
-                else "Scroll to view. Tap Edit to move/resize. Back or Exit to leave.",
-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-                color = Color(0xFF222222),
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(8.dp)
-                .background(Color(0xAA000000), RoundedCornerShape(8.dp)),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (editMode) {
-                val selected = widgets.firstOrNull { it.id == selectedId }
-                MaskAction("Add") { onOpenSetup() }
-                MaskAction("Delete") {
-                    val target = selected ?: return@MaskAction
-                    scope.launch {
-                        MaskPrefsRepo.removeWidget(context, target.id)
-                        hostManager.deleteId(target.appWidgetId)
-                        selectedId = null
-                    }
-                }
-                MaskAction("Done") {
-                    selectedId = null
-                    editMode = false
-                }
-            } else {
-                MaskAction("Edit") { editMode = true }
-                MaskAction("Add") { onOpenSetup() }
-                MaskAction("Exit") { onExit() }
-            }
-        }
     }
 }
 
@@ -351,7 +309,8 @@ private fun BoxScope.MaskWidgetItem(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // In edit mode, capture gestures above the widget view.
+            // Widget touches stay inside the mask. In edit mode they select/move;
+            // in view mode a long-press selects and enters edit mode.
             if (editMode) {
                 if (selected) {
                     Box(
@@ -378,6 +337,14 @@ private fun BoxScope.MaskWidgetItem(
                             }
                     )
                 }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(widget.id) {
+                            detectTapGestures(onLongPress = { onSelect() })
+                        }
+                )
             }
         }
 
@@ -400,9 +367,3 @@ private fun BoxScope.MaskWidgetItem(
     }
 }
 
-@Composable
-private fun MaskAction(label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
-        Text(label, color = Color(0xFF4A90E2), style = MaterialTheme.typography.labelSmall)
-    }
-}
