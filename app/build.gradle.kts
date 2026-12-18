@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2-multiwidget-fix2"
+        versionCode = 5
+        versionName = "1.3-gesture-ui"
 
         vectorDrawables {
             useSupportLibrary = true
