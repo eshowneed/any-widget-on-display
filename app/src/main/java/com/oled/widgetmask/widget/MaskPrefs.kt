@@ -1,4 +1,4 @@
-package com.oled.widgetmask.widget
+﻿package com.oled.widgetmask.widget
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -21,7 +21,17 @@ data class MaskWidget(
     val widthDp: Int = 240,
     val heightDp: Int = 120,
     val offsetXDp: Float = 0f,
-    val offsetYDp: Float = 0f
+    val offsetYDp: Float = 0f,
+    // Normalized crop rectangle inside the widget's rendered content (0f..1f).
+    // Defaults keep existing widgets unchanged (show the full widget).
+    val cropX: Float = 0f,
+    val cropY: Float = 0f,
+    val cropWidth: Float = 1f,
+    val cropHeight: Float = 1f,
+    // Best-effort styling overrides applied to the widget's view tree.
+    // 0 = keep widget's own background, 1 = transparent, 2 = force black (most reliable on OLED).
+    val backgroundMode: Int = 0,
+    val forceWhiteText: Boolean = false
 )
 
 data class MaskPrefs(
@@ -219,7 +229,13 @@ object MaskPrefsRepo {
                             widthDp = o.optInt("widthDp", 240).coerceIn(80, 800),
                             heightDp = o.optInt("heightDp", 120).coerceIn(60, 800),
                             offsetXDp = o.optDouble("offsetXDp", 0.0).toFloat(),
-                            offsetYDp = o.optDouble("offsetYDp", 0.0).toFloat()
+                            offsetYDp = o.optDouble("offsetYDp", 0.0).toFloat(),
+                            cropX = o.optDouble("cropX", 0.0).toFloat().coerceIn(0f, 1f),
+                            cropY = o.optDouble("cropY", 0.0).toFloat().coerceIn(0f, 1f),
+                            cropWidth = o.optDouble("cropWidth", 1.0).toFloat().coerceIn(0.05f, 1f),
+                            cropHeight = o.optDouble("cropHeight", 1.0).toFloat().coerceIn(0.05f, 1f),
+                            backgroundMode = o.optInt("backgroundMode", 0).coerceIn(0, 2),
+                            forceWhiteText = o.optBoolean("forceWhiteText", false)
                         )
                     )
                 }
@@ -238,6 +254,12 @@ object MaskPrefsRepo {
                     .put("heightDp", w.heightDp)
                     .put("offsetXDp", w.offsetXDp.toDouble())
                     .put("offsetYDp", w.offsetYDp.toDouble())
+                    .put("cropX", w.cropX.toDouble())
+                    .put("cropY", w.cropY.toDouble())
+                    .put("cropWidth", w.cropWidth.toDouble())
+                    .put("cropHeight", w.cropHeight.toDouble())
+                    .put("backgroundMode", w.backgroundMode)
+                    .put("forceWhiteText", w.forceWhiteText)
             )
         }
         return arr.toString()
