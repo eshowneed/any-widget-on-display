@@ -8,10 +8,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,10 +18,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
       - name: Install Android SDK packages
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -33,7 +34,7 @@ jobs:
           gradle-version: 8.7
 
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -43,10 +44,24 @@ jobs:
 
       - name: Export debug keystore
         run: |
-          KEYSTORE="$HOME/.android/debug.keystore"
-          if [ ! -f "$KEYSTORE" ]; then
-            echo "Default debug keystore not found at $KEYSTORE"
-            exit 1
+          KEYSTORE=""
+          for candidate in "$ANDROID_HOME/.android/debug.keystore" "$HOME/.android/debug.keystore"; do
+            if [ -f "$candidate" ] && keytool -list -keystore "$candidate" -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              KEYSTORE="$candidate"
+              break
+            fi
+          done
+          if [ -z "$KEYSTORE" ]; then
+            echo "No usable debug keystore found; generating one."
+            mkdir -p "$RUNNER_TEMP/debugkey"
+            KEYSTORE="$RUNNER_TEMP/debugkey/debug.keystore"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE" \
+              -alias androiddebugkey \
+              -storepass android \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
           keytool -list -keystore "$KEYSTORE" -storepass android -alias androiddebugkey
           cp "$KEYSTORE" app/debug.keystore
