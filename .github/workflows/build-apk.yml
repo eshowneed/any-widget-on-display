@@ -40,3 +40,19 @@ jobs:
         with:
           name: oled-widget-mask-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Export debug keystore
+        run: |
+          KEYSTORE="$HOME/.android/debug.keystore"
+          if [ ! -f "$KEYSTORE" ]; then
+            echo "Default debug keystore not found at $KEYSTORE"
+            exit 1
+          fi
+          keytool -list -keystore "$KEYSTORE" -storepass android -alias androiddebugkey
+          cp "$KEYSTORE" app/debug.keystore
+
+      - name: Upload debug keystore artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oled-widget-mask-debug-keystore
+          path: app/debug.keystore
