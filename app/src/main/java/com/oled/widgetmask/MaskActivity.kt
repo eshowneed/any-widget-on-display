@@ -1,6 +1,5 @@
 package com.oled.widgetmask
 
-import android.appwidget.AppWidgetHostView
 import android.os.Bundle
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -22,9 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,7 +48,9 @@ import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.MaskWidget
 import com.oled.widgetmask.widget.WidgetHostManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -137,14 +136,18 @@ private fun MaskScreen(
 
     val scrollState = rememberScrollState()
     var restoredScroll by remember { mutableStateOf(false) }
-    LaunchedEffect(p?.maskScrollY) {
-        val target = p?.maskScrollY ?: 0
-        if (!restoredScroll) {
-            scrollState.scrollTo(target)
-            restoredScroll = true
+    LaunchedEffect(p) {
+        val pref = p ?: return@LaunchedEffect
+        if (restoredScroll) return@LaunchedEffect
+        // Wait for the canvas to measure before restoring; scrollTo clamps to maxValue.
+        if (scrollState.maxValue <= 0) {
+            snapshotFlow { scrollState.maxValue }.first { it > 0 }
         }
+        scrollState.scrollTo(pref.maskScrollY)
+        restoredScroll = true
     }
-    LaunchedEffect(scrollState) {
+    LaunchedEffect(restoredScroll) {
+        if (!restoredScroll) return@LaunchedEffect
         snapshotFlow { scrollState.value }
             .distinctUntilChanged()
             .collect { MaskPrefsRepo.setMaskScrollY(context, it) }
@@ -227,7 +230,6 @@ private fun MaskScreen(
                 }
             }
         }
-
     }
 }
 
@@ -258,14 +260,13 @@ private fun BoxScope.MaskWidgetItem(
     val yDp = widget.offsetYDp + nudgeY
 
     if (hostView == null) {
-        Text(
-            text = "Missing widget #${widget.appWidgetId}. Open setup to re-add.",
+        // Keep missing widgets silent: no text, just an empty black slot.
+        Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
-                .padding(24.dp),
-            color = Color(0xFF444444),
-            style = MaterialTheme.typography.bodyMedium
+                .size(widget.widthDp.dp, widget.heightDp.dp)
+                .background(Color.Black)
         )
         return
     }
