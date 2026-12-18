@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -136,16 +137,21 @@ private fun MaskScreen(
 
     val scrollState = rememberScrollState()
     var restoredScroll by remember { mutableStateOf(false) }
-    LaunchedEffect(p) {
+    // Restore ONCE after prefs emit AND the widget canvas has been measured for target.
+    // Keying on (p != null) prevents burn-in/widget edits from re-running restore.
+    LaunchedEffect(p != null) {
         val pref = p ?: return@LaunchedEffect
         if (restoredScroll) return@LaunchedEffect
-        // Wait for the canvas to measure before restoring; scrollTo clamps to maxValue.
-        if (scrollState.maxValue <= 0) {
-            snapshotFlow { scrollState.maxValue }.first { it > 0 }
+        val target = pref.maskScrollY
+        if (target > 0) {
+            withTimeoutOrNull(1000L) {
+                snapshotFlow { scrollState.maxValue }.first { it >= target }
+            }
         }
-        scrollState.scrollTo(pref.maskScrollY)
+        scrollState.scrollTo(target.coerceIn(0, scrollState.maxValue))
         restoredScroll = true
     }
+    // Persist scroll position only AFTER initial restore completes so startup never overwrites saved Y with 0.
     LaunchedEffect(restoredScroll) {
         if (!restoredScroll) return@LaunchedEffect
         snapshotFlow { scrollState.value }
