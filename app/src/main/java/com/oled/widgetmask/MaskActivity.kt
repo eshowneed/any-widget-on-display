@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -126,7 +125,6 @@ private fun MaskScreen(
     val widgets = p?.widgets.orEmpty()
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var editMode by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
 
     LaunchedEffect(widgets.map { it.id }) {
         if (selectedId != null && widgets.none { it.id == selectedId }) selectedId = null
@@ -185,7 +183,7 @@ private fun MaskScreen(
                 if (editMode) {
                     Box(
                         modifier = Modifier
-                            .matchParentSize()
+                            .fillMaxSize()
                             .pointerInput(editMode) {
                                 detectTapGestures(
                                     onTap = {
@@ -287,6 +285,7 @@ private fun BoxScope.MaskWidgetItem(
     onMove: (dxDp: Float, dyDp: Float) -> Unit,
     onResize: (dwDp: Float, dhDp: Float) -> Unit
 ) {
+    val density = LocalDensity.current
     val hostView = remember(widget.appWidgetId) {
         val info = hostManager.getInfo(widget.appWidgetId)
         if (info != null) hostManager.createHostView(info, widget.appWidgetId, widget.widthDp, widget.heightDp) else null
@@ -357,7 +356,7 @@ private fun BoxScope.MaskWidgetItem(
                 if (selected) {
                     Box(
                         modifier = Modifier
-                            .matchParentSize()
+                            .fillMaxSize()
                             .pointerInput(widget.id) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
@@ -370,7 +369,7 @@ private fun BoxScope.MaskWidgetItem(
                 } else {
                     Box(
                         modifier = Modifier
-                            .matchParentSize()
+                            .fillMaxSize()
                             .pointerInput(widget.id) {
                                 detectTapGestures(
                                     onTap = { onSelect() },
