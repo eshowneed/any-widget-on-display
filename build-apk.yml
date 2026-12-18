@@ -44,10 +44,24 @@ jobs:
 
       - name: Export debug keystore
         run: |
-          KEYSTORE="$HOME/.android/debug.keystore"
-          if [ ! -f "$KEYSTORE" ]; then
-            echo "Default debug keystore not found at $KEYSTORE"
-            exit 1
+          KEYSTORE=""
+          for candidate in "$ANDROID_HOME/.android/debug.keystore" "$HOME/.android/debug.keystore"; do
+            if [ -f "$candidate" ] && keytool -list -keystore "$candidate" -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              KEYSTORE="$candidate"
+              break
+            fi
+          done
+          if [ -z "$KEYSTORE" ]; then
+            echo "No usable debug keystore found; generating one."
+            mkdir -p "$RUNNER_TEMP/debugkey"
+            KEYSTORE="$RUNNER_TEMP/debugkey/debug.keystore"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE" \
+              -alias androiddebugkey \
+              -storepass android \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
           keytool -list -keystore "$KEYSTORE" -storepass android -alias androiddebugkey
           cp "$KEYSTORE" app/debug.keystore

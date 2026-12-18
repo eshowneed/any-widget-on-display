@@ -21,9 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -257,14 +255,13 @@ private fun BoxScope.MaskWidgetItem(
     val yDp = widget.offsetYDp + nudgeY
 
     if (hostView == null) {
-        Text(
-            text = "Missing widget #${widget.appWidgetId}. Open setup to re-add.",
+        // Keep missing widgets silent: no text, just an empty black slot.
+        Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
-                .padding(24.dp),
-            color = Color(0xFF444444),
-            style = MaterialTheme.typography.bodyMedium
+                .size(widget.widthDp.dp, widget.heightDp.dp)
+                .background(Color.Black)
         )
         return
     }
