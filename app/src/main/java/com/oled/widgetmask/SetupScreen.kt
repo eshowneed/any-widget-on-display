@@ -1,4 +1,4 @@
-package com.oled.widgetmask
+﻿package com.oled.widgetmask
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
@@ -10,7 +10,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -53,12 +57,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.toBitmap
 import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.MaskWidget
@@ -80,6 +89,7 @@ fun SetupScreen(
     var pendingWidgetId by remember { mutableStateOf<Int?>(null) }
     var pendingAppWidgetInfo by remember { mutableStateOf<AppWidgetProviderInfo?>(null) }
     var showPicker by remember { mutableStateOf(false) }
+    var showCropDialog by remember { mutableStateOf(false) }
     var providers by remember { mutableStateOf<List<AppWidgetProviderInfo>>(emptyList()) }
     var selectedWidgetId by remember { mutableStateOf<Long?>(null) }
 
@@ -180,6 +190,29 @@ fun SetupScreen(
             onPick = { info ->
                 showPicker = false
                 bindAndMaybeConfigure(info)
+            }
+        )
+    }
+
+    if (showCropDialog && selected != null) {
+        WidgetCropStylingDialog(
+            widget = selected,
+            hostManager = hostManager,
+            onDismiss = { showCropDialog = false },
+            onApply = { cx, cy, cw, ch, bgMode, whiteText ->
+                scope.launch {
+                    MaskPrefsRepo.updateWidget(context, selected.id) {
+                        it.copy(
+                            cropX = cx,
+                            cropY = cy,
+                            cropWidth = cw,
+                            cropHeight = ch,
+                            backgroundMode = bgMode,
+                            forceWhiteText = whiteText
+                        )
+                    }
+                }
+                showCropDialog = false
             }
         )
     }
@@ -291,6 +324,15 @@ fun SetupScreen(
                             val id = selected.id
                             scope.launch { MaskPrefsRepo.updateWidget(context, id) { it.copy(offsetXDp = 0f, offsetYDp = 0f) } }
                         }) { Text("Reset offset") }
+
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { showCropDialog = true }) { Text("Crop & styling…") }
+                        Text(
+                            text = "Visible region: ${(selected.cropWidth * 100).roundToInt()}% x ${(selected.cropHeight * 100).roundToInt()}% " +
+                                "at ${(selected.cropX * 100).roundToInt()}%, ${(selected.cropY * 100).roundToInt()}%. " +
+                                "Background: ${backgroundModeLabel(selected.backgroundMode)}.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
 
                     Spacer(Modifier.height(16.dp))
@@ -318,7 +360,7 @@ fun SetupScreen(
 
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "Tip: In mask, long-press empty space or a widget to edit. Drag a selected widget to move it, and drag the blue corner handle to resize. Tap empty space to lock; double-tap empty space to exit. Add and remove widgets here in setup.",
+                        "Tip: In mask, long-press empty space or a widget to edit. Drag a selected widget to move it, drag the blue corner handle to resize, and tap the red X to remove it. Tap empty space to lock; double-tap empty space to exit. Use Crop & styling here to pick the exact visible part of a widget and choose black / transparent / white-text styling.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(24.dp))
@@ -369,31 +411,72 @@ private fun WidgetPickerDialog(
     onPick: (AppWidgetProviderInfo) -> Unit
 ) {
     val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+
+    // Search by widget label, app label, or component name.
+    val filtered = remember(providers, query) {
+        val q = query.trim()
+        if (q.isEmpty()) providers
+        else providers.filter { info ->
+            providerLabel(context, info).contains(q, ignoreCase = true) ||
+                providerAppLabel(context, info).contains(q, ignoreCase = true) ||
+                info.provider.flattenToShortString().contains(q, ignoreCase = true)
+        }
+    }
+
+    // Group by the owning app so a long provider list stays navigable.
+    val groups = remember(filtered) {
+        filtered
+            .groupBy { providerAppLabel(context, it) }
+            .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+            .mapValues { entry -> entry.value.sortedBy { providerLabel(context, it).lowercase() } }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Choose a widget") },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    "Showing ${providers.size} widget providers installed on this device.",
+                    "Showing ${filtered.size} of ${providers.size} providers, grouped by app.",
                     style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Search widgets") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onRefresh) { Text("Refresh") }
                 }
                 Spacer(Modifier.height(8.dp))
-                if (providers.isEmpty()) {
+                if (filtered.isEmpty()) {
                     Text(
-                        "No widget providers found. Make sure the widget's app is installed and enabled.",
+                        if (providers.isEmpty()) {
+                            "No widget providers found. Make sure the widget's app is installed and enabled."
+                        } else {
+                            "No widgets match \"$query\"."
+                        },
                         style = MaterialTheme.typography.bodySmall
                     )
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxWidth().height(420.dp)) {
-                        itemsIndexed(providers) { index, info ->
-                            WidgetProviderRow(info = info, onClick = { onPick(info) })
-                            if (index < providers.lastIndex) {
+                        groups.forEach { (appLabel, infos) ->
+                            item(key = "header:$appLabel") {
+                                Text(
+                                    text = appLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(vertical = 6.dp)
+                                )
                                 Divider()
+                            }
+                            items(infos, key = { it.provider.flattenToShortString() }) { info ->
+                                WidgetProviderRow(info = info, onClick = { onPick(info) })
                             }
                         }
                     }
@@ -472,18 +555,211 @@ private fun WidgetProviderRow(
     }
 }
 
+@Composable
+private fun WidgetCropStylingDialog(
+    widget: MaskWidget,
+    hostManager: WidgetHostManager,
+    onDismiss: () -> Unit,
+    onApply: (
+        cropX: Float,
+        cropY: Float,
+        cropWidth: Float,
+        cropHeight: Float,
+        backgroundMode: Int,
+        whiteText: Boolean
+    ) -> Unit
+) {
+    val density = LocalDensity.current
+    val minCrop = 0.1f
+    val maxPos = 1f - minCrop
+
+    var cropX by remember(widget.id) { mutableStateOf(widget.cropX.coerceIn(0f, maxPos)) }
+    var cropY by remember(widget.id) { mutableStateOf(widget.cropY.coerceIn(0f, maxPos)) }
+    var cropW by remember(widget.id) { mutableStateOf(widget.cropWidth.coerceIn(minCrop, 1f - cropX)) }
+    var cropH by remember(widget.id) { mutableStateOf(widget.cropHeight.coerceIn(minCrop, 1f - cropY)) }
+    var bgMode by remember(widget.id) { mutableStateOf(widget.backgroundMode.coerceIn(0, 2)) }
+    var whiteText by remember(widget.id) { mutableStateOf(widget.forceWhiteText) }
+
+    val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
+    val previewW = 280.dp
+    val previewH = (280f * widget.heightDp / widget.widthDp).coerceIn(120f, 260f).dp
+    val previewWpx = with(density) { previewW.toPx() }
+    val previewHpx = with(density) { previewH.toPx() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Crop & styling") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    "Drag the blue rectangle over the widget to pick the exact visible spot. Drag its bottom-right corner to resize.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
+
+                if (info == null) {
+                    Box(
+                        modifier = Modifier
+                            .size(previewW, previewH)
+                            .background(Color.Black)
+                    )
+                    Text(
+                        "Live preview unavailable for this widget; sliders still work.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    val hostView = remember(widget.appWidgetId) {
+                        hostManager.createHostView(info, widget.appWidgetId, widget.widthDp, widget.heightDp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(previewW, previewH)
+                            .clipToBounds()
+                            .background(Color.Black)
+                    ) {
+                        AndroidView(
+                            factory = { _ ->
+                                (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
+                                hostView.apply {
+                                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                    isClickable = false
+                                    isLongClickable = false
+                                    isFocusable = false
+                                    isFocusableInTouchMode = false
+                                }
+                            },
+                            update = { view ->
+                                hostManager.updateSize(view, widget.widthDp, widget.heightDp)
+                                hostManager.applyWidgetStyle(view, bgMode, whiteText)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        (cropX * previewWpx).roundToInt(),
+                                        (cropY * previewHpx).roundToInt()
+                                    )
+                                }
+                                .size((cropW * previewW.value).dp, (cropH * previewH.value).dp)
+                                .border(2.dp, Color(0xFF4A90E2))
+                                .pointerInput(widget.id) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        cropX = (cropX + drag.x / previewWpx).coerceIn(0f, 1f - cropW)
+                                        cropY = (cropY + drag.y / previewHpx).coerceIn(0f, 1f - cropH)
+                                    }
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(24.dp)
+                                    .background(Color(0xFF4A90E2))
+                                    .pointerInput(widget.id) {
+                                        detectDragGestures { change, drag ->
+                                            change.consume()
+                                            cropW = (cropW + drag.x / previewWpx).coerceIn(minCrop, 1f - cropX)
+                                            cropH = (cropH + drag.y / previewHpx).coerceIn(minCrop, 1f - cropY)
+                                        }
+                                    }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Crop X ${(cropX * 100).roundToInt()}%  Y ${(cropY * 100).roundToInt()}%  " +
+                        "W ${(cropW * 100).roundToInt()}%  H ${(cropH * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Text("Horizontal position", style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = cropX,
+                    onValueChange = { cropX = it.coerceIn(0f, 1f - cropW) },
+                    valueRange = 0f..maxPos
+                )
+                Text("Vertical position", style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = cropY,
+                    onValueChange = { cropY = it.coerceIn(0f, 1f - cropH) },
+                    valueRange = 0f..maxPos
+                )
+                Text("Visible width", style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = cropW,
+                    onValueChange = { cropW = it.coerceIn(minCrop, 1f - cropX) },
+                    valueRange = minCrop..1f
+                )
+                Text("Visible height", style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = cropH,
+                    onValueChange = { cropH = it.coerceIn(minCrop, 1f - cropY) },
+                    valueRange = minCrop..1f
+                )
+                OutlinedButton(onClick = { cropX = 0f; cropY = 0f; cropW = 1f; cropH = 1f }) {
+                    Text("Reset crop to full widget")
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text("Background", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Original", "Transparent", "Black").forEachIndexed { index, label ->
+                        val rowModifier = Modifier.weight(1f)
+                        if (bgMode == index) {
+                            Button(onClick = { bgMode = index }, modifier = rowModifier) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = { bgMode = index }, modifier = rowModifier) { Text(label) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Force white text", modifier = Modifier.weight(1f))
+                    Switch(checked = whiteText, onCheckedChange = { whiteText = it })
+                }
+                Text(
+                    "Best effort: some widgets repaint their own background or text. Black background is the most reliable OLED option; transparent and white text may not work on every widget.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onApply(cropX, cropY, cropW, cropH, bgMode, whiteText) }) {
+                Text("Apply")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+private fun providerAppLabel(context: android.content.Context, info: AppWidgetProviderInfo): String {
+    val pm = context.packageManager
+    return runCatching {
+        pm.getApplicationLabel(pm.getApplicationInfo(info.provider.packageName, 0)).toString()
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: info.provider.packageName
+}
+
 private fun providerLabel(context: android.content.Context, info: AppWidgetProviderInfo): String {
     val pm = context.packageManager
-    val appLabel = runCatching {
-        val appInfo = pm.getApplicationInfo(info.provider.packageName, 0)
-        pm.getApplicationLabel(appInfo).toString()
-    }.getOrNull()
-
+    val appLabel = providerAppLabel(context, info)
     val widgetLabel = runCatching { info.loadLabel(pm) }.getOrNull()
         ?.takeIf { it.isNotBlank() }
         ?: info.provider.shortClassName
 
-    return if (!appLabel.isNullOrBlank() && !widgetLabel.contains(appLabel, ignoreCase = true)) {
+    return if (!widgetLabel.contains(appLabel, ignoreCase = true)) {
         "$appLabel - $widgetLabel"
     } else {
         widgetLabel
@@ -492,6 +768,12 @@ private fun providerLabel(context: android.content.Context, info: AppWidgetProvi
 
 private fun providerDescription(info: AppWidgetProviderInfo): String {
     return info.provider.flattenToShortString()
+}
+
+private fun backgroundModeLabel(mode: Int): String = when (mode.coerceIn(0, 2)) {
+    1 -> "transparent"
+    2 -> "black"
+    else -> "original"
 }
 
 private fun Int.dpToApproxDp(): Int {

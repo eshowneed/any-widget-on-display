@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,7 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -230,6 +235,14 @@ private fun MaskScreen(
                                         )
                                     }
                                 }
+                            },
+                            onRemove = {
+                                scope.launch {
+                                    val appWidgetId = widget.appWidgetId
+                                    MaskPrefsRepo.removeWidget(context, widget.id)
+                                    hostManager.deleteId(appWidgetId)
+                                    selectedId = null
+                                }
                             }
                         )
                     }
@@ -249,7 +262,8 @@ private fun BoxScope.MaskWidgetItem(
     nudgeY: Int,
     onSelect: () -> Unit,
     onMove: (dxDp: Float, dyDp: Float) -> Unit,
-    onResize: (dwDp: Float, dhDp: Float) -> Unit
+    onResize: (dwDp: Float, dhDp: Float) -> Unit,
+    onRemove: () -> Unit
 ) {
     val density = LocalDensity.current
     val hostView = remember(widget.appWidgetId) {
@@ -279,6 +293,10 @@ private fun BoxScope.MaskWidgetItem(
 
     val framePadding = 10.dp
     val handleSize = 28.dp
+    val cropX = widget.cropX.coerceIn(0f, 1f)
+    val cropY = widget.cropY.coerceIn(0f, 1f)
+    val cropW = widget.cropWidth.coerceIn(0.05f, 1f)
+    val cropH = widget.cropHeight.coerceIn(0.05f, 1f)
 
     Box(
         modifier = Modifier
@@ -289,6 +307,7 @@ private fun BoxScope.MaskWidgetItem(
             modifier = Modifier
                 .then(if (selected) Modifier.padding(framePadding) else Modifier)
                 .size(widget.widthDp.dp, widget.heightDp.dp)
+                .clipToBounds()
                 .then(
                     if (selected) Modifier.border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
                     else Modifier
@@ -308,12 +327,25 @@ private fun BoxScope.MaskWidgetItem(
                 },
                 update = { view ->
                     hostManager.updateSize(view, widget.widthDp, widget.heightDp)
+                    hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
                     view.isClickable = false
                     view.isLongClickable = false
                     view.isFocusable = false
                     view.isFocusableInTouchMode = false
                 },
-                modifier = Modifier.fillMaxSize()
+                // Zoom/pan the rendered widget so only the chosen crop region is visible.
+                // Parent Box clips the overflow.
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        pivot = TransformOrigin(0f, 0f)
+                        val sx = 1f / cropW
+                        val sy = 1f / cropH
+                        scaleX = sx
+                        scaleY = sy
+                        translationX = -cropX * size.width * sx
+                        translationY = -cropY * size.height * sy
+                    }
             )
 
             // Widget touches stay inside the mask. In edit mode they select/move;
@@ -370,6 +402,20 @@ private fun BoxScope.MaskWidgetItem(
                         }
                     }
             )
+
+            // X appears only for the long-pressed/selected widget in edit mode.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(handleSize)
+                    .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
+                    .pointerInput(widget.id) {
+                        detectTapGestures(onTap = { onRemove() })
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = "X", color = Color.White, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
