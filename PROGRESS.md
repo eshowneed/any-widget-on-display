@@ -38,6 +38,7 @@
 - [x] CI run #81 green: https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50459382094 (commit `5a86ac4512d46a1fbeb3cbe3f28f6682b1e904fe`). All steps success incl. **Restore stable debug keystore**, build, artifacts.
 - [x] Artifacts run #81: `oled-widget-mask-debug-apk` id 17297563377, `oled-widget-mask-debug-keystore` id 17298466840.
 - [x] Updateability preserved: `applicationId` unchanged, versionCode 8, same debug key restored; APK installs over previous build.
+- [x] Final local `PROGRESS.md` pushed as `bbb64c...` (docs-only commit).
 - [ ] Update local `README.md`, `PROJECT_MAP.md`, then push those docs to GitHub after work is done.
 
 ### Resume notes
