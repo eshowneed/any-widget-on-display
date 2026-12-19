@@ -1,4 +1,4 @@
-﻿name: Build Debug APK
+name: Build Debug APK
 
 on:
   workflow_dispatch:
@@ -48,11 +48,19 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug
 
+      - name: Name APK with app name and version
+        run: |
+          APK_DIR="app/build/outputs/apk/debug"
+          VERSION_NAME=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -n 1 | cut -d'"' -f2)
+          VERSION_CODE=$(grep -o 'versionCode = [0-9]*' app/build.gradle.kts | head -n 1 | awk '{print $2}')
+          mv "$APK_DIR/app-debug.apk" "$APK_DIR/any-widget-on-display-${VERSION_NAME}-v${VERSION_CODE}-debug.apk"
+          ls -l "$APK_DIR"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: oled-widget-mask-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/*.apk
 
       - name: Export debug keystore
         run: |
