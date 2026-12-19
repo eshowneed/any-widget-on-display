@@ -43,6 +43,17 @@
 - [x] Latest APK downloaded locally from run #83 (`5a86ac4`, docs-only rerun of 1.5-display-ui) artifact id `17298053255`: `C:\Users\Monib\Documents\Default Project\latest-apk\app-debug.apk` (16,300,772 bytes). Source ZIP kept beside it as `oled-widget-mask-debug-apk.zip`.
 - [ ] Update local `README.md`, `PROJECT_MAP.md`, then push those docs to GitHub after work is done.
 
+## New request (2026-12-19) — GitHub discovery / name / icon
+- User: "organize my github data, fill the empty needed, and make this app looks good for the searchers, upload the icon and change the name to something for example like 'any widget on display'."
+- Plan: rename repo + app label to **Any Widget on Display** (keep `applicationId com.oled.widgetmask`), fill GitHub About (description/topics/homepage), upload icon image into repo and set social preview, refresh README/PROJECT_MAP/PROGRESS with searchable wording, bump versionCode 9, push + CI, then download local APK. (License left untouched: choosing one is a legal decision for the owner.)
+- [x] Generated `any-widget-on-display-icon.png` (512px) and `social-preview.png` (1280x640) locally.
+- [x] GitHub repo renamed to `any-widget-on-display` (applicationId still `com.oled.widgetmask`; old URL redirects).
+- [x] About filled: description "Any Widget on Display — show any Android AppWidget fullscreen on a pure-black OLED screen.", homepage repo link, 9 topics (android, kotlin, jetpack-compose, android-widget, oled, amoled, fullscreen, black-screen, mobile-app).
+- [x] Social preview image uploaded/active (`repository-images.githubusercontent.com/1497533159/...`).
+- [x] Icon + social preview PNGs uploaded to `docs/` in commit `cd90089`.
+- [x] App label changed to `Any Widget on Display`; setup hero copy updated; version bumped to 9 / `1.6-any-widget-on-display`.
+- [ ] Finish README/PROJECT_MAP updates, push all local changes, confirm green CI, download fresh local APK path.
+
 ### Resume notes
 - Work stopped mid-edit is safe: each file edit is complete and compiles syntactically on its own; check the file ends/braces before continuing.
 - Last action: fixed compile errors, pushed `cf5581d`, CI run #76 green with keystore restore step. Local docs updated; push final PROGRESS/doc note to GitHub next.

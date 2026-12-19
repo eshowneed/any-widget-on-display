@@ -48,8 +48,16 @@ Support multiple mask widgets (unlimited) with independent position/size, manage
 - `WidgetHostManager.kt`: `applyWidgetStyle` re-applies black/transparent background and white text after each RemoteViews update; restores originals when disabled.
 - `MaskActivity.kt`: red **X** on the selected widget in edit mode removes it; crop rendered by zoom/pan (`graphicsLayer`, pivot 0) inside a clipped box; scroll-restore logic untouched.
 - `SetupScreen.kt`: picker searchable + grouped by app; selected widget has **Crop & styling** dialog (live preview, draggable crop rect, sliders, background modes, white text).
-- UI/icon (1.5-display-ui): app name `Black Display`; new adaptive launcher icon (`drawable/ic_launcher_foreground.xml`) with OLED-black display + widget blocks; setup screen redesigned with hero card and big full-width **Show on display** CTA.
+- UI/icon (1.5-display-ui): app name became `Black Display`; adaptive launcher icon (`drawable/ic_launcher_foreground.xml`) with OLED-black display + widget blocks; setup screen redesigned with hero card and big full-width **Show on display** CTA.
 - `app/build.gradle.kts`: versionCode 8 / `1.5-display-ui`. `applicationId` unchanged; CI restores stable debug keystore from `DEBUG_KEYSTORE_BASE64`, so APK updates over the previous install.
+
+## Identity / GitHub discovery update (2026-12-19)
+- Repo renamed `oled-widget-mask-debug` → `any-widget-on-display`; old GitHub URL redirects. `applicationId` remains `com.oled.widgetmask`.
+- App label changed `Black Display` → `Any Widget on Display`; setup hero now says "Any widget, on display" and "Pick any Android widget and show it fullscreen on a pure-black OLED display."
+- GitHub About filled: description, homepage, and topics (`android`, `kotlin`, `jetpack-compose`, `android-widget`, `oled`, `amoled`, `fullscreen`, `black-screen`, `mobile-app`). Social preview image uploaded.
+- New repo assets: `docs/any-widget-on-display-icon.png` and `docs/social-preview.png`; README rewritten for search terms and current v1.6 info.
+- `app/build.gradle.kts`: versionCode 9 / `1.6-any-widget-on-display`.
+- License intentionally untouched (legal choice for repo owner).
 
 ## Orphans & Pending
 - On-device verification by user required: mask scroll persistence after exit/re-entry, view-mode scrolling, no app launch on widget tap, explicit **Edit** mode selection/move/resize, red **X** removal, crop region correctness, black/transparent/white-text styling on real widgets, picker grouping/search, tap-empty lock, double-tap exit, setup+mask scroll persistence, burn-in horizontal, and update-over-existing-install (same signature).
