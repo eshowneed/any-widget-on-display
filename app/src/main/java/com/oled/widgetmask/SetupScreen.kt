@@ -225,25 +225,75 @@ fun SetupScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Text(
-                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            Text("1) Pick widgets", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { openPicker() }) { Text("Add widget") }
-                OutlinedButton(onClick = onEnterMask, enabled = widgets.isNotEmpty()) { Text("Enter mask") }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Show widgets on black",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Show your widgets on a pure black screen to reduce OLED burn-in and distractions.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = onEnterMask,
+                        enabled = widgets.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                    ) {
+                        Text("Show on display")
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (widgets.isEmpty()) "Add a widget below to enable the display."
+                        else "Opens the fullscreen black mask with your widgets.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "${widgets.size} widget${if (widgets.size == 1) "" else "s"} on display",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Widgets", style = MaterialTheme.typography.titleMedium)
+                Button(onClick = { openPicker() }) { Text("Add widget") }
+            }
+            Spacer(Modifier.height(4.dp))
             Text(
-                text = "Widgets on mask: ${widgets.size}. Tap one to adjust. List remembers scroll position.",
-                style = MaterialTheme.typography.bodySmall
+                text = "Tap a widget to adjust it. The list remembers its scroll position.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(Modifier.height(8.dp))
@@ -276,7 +326,7 @@ fun SetupScreen(
                     Spacer(Modifier.height(8.dp))
                     Divider()
                     Spacer(Modifier.height(12.dp))
-                    Text("2) Selected widget size", style = MaterialTheme.typography.titleMedium)
+                    Text("Selected widget", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
 
                     if (selected == null) {
@@ -340,7 +390,7 @@ fun SetupScreen(
                     Divider()
                     Spacer(Modifier.height(16.dp))
 
-                    Text("3) OLED safety (global)", style = MaterialTheme.typography.titleMedium)
+                    Text("OLED protection", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
