@@ -33,6 +33,83 @@ jobs:
         with:
           gradle-version: 8.7
 
+      # A valid fixed PKCS#12 debug keystore is required: the old secret restore
+      # wrote an unusable file, so AGP silently generated a new key every run.
+      - name: Restore fixed debug keystore
+        run: |
+          mkdir -p .android-debug
+          echo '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' | base64 -d > .android-debug/debug.keystore
+          keytool -list -storetype PKCS12 -keystore .android-debug/debug.keystore -storepass android -alias androiddebugkey
+
+      - name: Build debug APK
+        env:
+          CI_DEBUG_KEYSTORE: ${{ github.workspace }}/.android-debug/debug.keystore
+        run: gradle assembleDebug
+
+      - name: Name APK with app name and version
+        run: |
+          APK_DIR="app/build/outputs/apk/debug"
+          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          VERSION_CODE=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)
+          mv "$APK_DIR/app-debug.apk" "$APK_DIR/any-widget-on-display-${VERSION_NAME}-v${VERSION_CODE}-debug.apk"
+          ls -l "$APK_DIR"
+
+      - name: Verify APK signing certificate
+        run: |
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oled-widget-mask-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+
+      - name: Export debug keystore
+        run: |
+          keytool -list -v -storetype PKCS12 -keystore .android-debug/debug.keystore -storepass android -alias androiddebugkey
+          cp .android-debug/debug.keystore app/debug.keystore
+
+      - name: Upload debug keystore artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oled-widget-mask-debug-keystore
+          path: app/debug.keystore
+name: Build Debug APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
       - name: Restore stable debug keystore (if secret set)
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
