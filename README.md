@@ -13,7 +13,8 @@ Keywords: Android AppWidget host, fullscreen widget display, OLED black screen, 
 **Repository:** https://github.com/eshowneed/any-widget-on-display  
 **App name:** Any Widget on Display  
 **Package / applicationId:** `com.oled.widgetmask` (kept unchanged so updates install over older builds)  
-**Current version:** `1.6-any-widget-on-display` (versionCode 9)
+**Current version:** `1.6-any-widget-on-display` (versionCode 9)  
+**Latest verified build:** [run #90](https://github.com/eshowneed/any-widget-on-display/actions/runs/50462084250) — [APK artifact](https://github.com/eshowneed/any-widget-on-display/actions/runs/50462084250/artifacts/17298828693)
 
 ---
 
@@ -24,7 +25,8 @@ Keywords: Android AppWidget host, fullscreen widget display, OLED black screen, 
 | Source code | https://github.com/eshowneed/any-widget-on-display |
 | All build runs | https://github.com/eshowneed/any-widget-on-display/actions |
 | Build workflow | https://github.com/eshowneed/any-widget-on-display/actions/workflows/build-apk.yml |
-| Download APK from latest green run | Open **Actions → Build Debug APK → latest successful run → Artifacts → `oled-widget-mask-debug-apk`** |
+| Latest green run | https://github.com/eshowneed/any-widget-on-display/actions/runs/50462084250 |
+| Direct APK artifact | https://github.com/eshowneed/any-widget-on-display/actions/runs/50462084250/artifacts/17298828693 |
 | Icon | [`docs/any-widget-on-display-icon.png`](docs/any-widget-on-display-icon.png) |
 | Social preview | [`docs/social-preview.png`](docs/social-preview.png) |
 
@@ -96,7 +98,7 @@ Selected widgets have a **Crop & styling** editor:
 ## Get the APK
 
 1. Open [Actions → Build Debug APK](https://github.com/eshowneed/any-widget-on-display/actions/workflows/build-apk.yml).
-2. Open the latest successful run and download the **`oled-widget-mask-debug-apk`** artifact.
+2. Open [run #90](https://github.com/eshowneed/any-widget-on-display/actions/runs/50462084250) (or a newer successful run) and download the **`oled-widget-mask-debug-apk`** artifact.
 3. Unzip it to get `app-debug.apk`.
 4. Copy it to your Android device and install it. Allow installation from unknown sources for the file manager/browser you use.
 5. Install **over** the previous version; do not uninstall first. The package name and debug signing key are stable.

@@ -52,11 +52,15 @@
 - [x] Social preview image uploaded/active (`repository-images.githubusercontent.com/1497533159/...`).
 - [x] Icon + social preview PNGs uploaded to `docs/` in commit `cd90089`.
 - [x] App label changed to `Any Widget on Display`; setup hero copy updated; version bumped to 9 / `1.6-any-widget-on-display`.
-- [ ] Finish README/PROJECT_MAP updates, push all local changes, confirm green CI, download fresh local APK path.
+- [x] README/PROJECT_MAP rewritten for searchable "Any Widget on Display" wording, current v1.6 info, icon/social assets, and new repo URL.
+- [x] Pushed source commits: `a2f22d9` hero copy, `8699a4d` app label, `11da5c5` overlay title, `5c381b5` version 9, `d7b112d` docs.
+- [x] CI run #90 green: https://github.com/eshowneed/any-widget-on-display/actions/runs/50462084250 (commit `d7b112d27f6fc7cd6106c517ca48d0b4695424cc`). All steps success incl. stable keystore restore and APK upload.
+- [x] Artifacts run #90: APK id `17298828693`, keystore id `17299796064`.
+- [x] Fresh local APK downloaded: `C:\Users\Monib\Documents\Default Project\latest-apk\app-debug.apk` (16,300,788 bytes); versioned copy `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.6-run90.apk`; SHA256 `FD24A8858385E867DF4028F593A2AC8D835FE3710F4474978A817DEC1F988E9F`.
+- [x] Updateability preserved: same `applicationId`, versionCode 9, same debug key; install over the old APK without uninstalling.
 
 ### Resume notes
-- Work stopped mid-edit is safe: each file edit is complete and compiles syntactically on its own; check the file ends/braces before continuing.
-- Last action: fixed compile errors, pushed `cf5581d`, CI run #76 green with keystore restore step. Local docs updated; push final PROGRESS/doc note to GitHub next.
+- All requested GitHub metadata/rename/icon/app-name work is done and CI-verified; final docs sync is the only remaining push.
 - Do NOT change the `LaunchedEffect(p != null)` scroll restore in `MaskActivity.kt` (fragile, verified in run #70).
 
 ## الملخص التقني (حتى 2026-12-18)
