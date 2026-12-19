@@ -1,4 +1,4 @@
-package com.oled.widgetmask.overlay
+﻿package com.oled.widgetmask.overlay
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -186,7 +186,7 @@ class MaskOverlayService : Service() {
         }
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("OLED Widget Mask overlay")
+            .setContentTitle("Any Widget on Display overlay")
             .setContentText("Showing overlay. Tap the notification to manage.")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
