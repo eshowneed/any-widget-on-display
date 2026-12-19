@@ -43,12 +43,13 @@ Support multiple mask widgets (unlimited) with independent position/size, manage
 - Fix pushed to GitHub `main`: `64e417a` version bump (`1.3.1-scroll-fix`, versionCode 6), `f6c3e99` (`MaskActivity.kt`: restore once on `(p != null)` + wait for measurable max + `scrollTo` clamp; persist only after `restoredScroll`).
 - Build verified: GitHub Actions run **#70** (`f6c3e99`) green; APK artifact `oled-widget-mask-debug-apk`.
 
-## Picker / crop / styling update (2026-12-18, local work)
+## Picker / crop / styling update (2026-12-18/19)
 - `MaskPrefs.kt`: `MaskWidget` gained normalized crop (`cropX/cropY/cropWidth/cropHeight`, defaults = full) and `backgroundMode` (0 original / 1 transparent / 2 black) + `forceWhiteText`; JSON parse/encode extended, old data keeps defaults.
 - `WidgetHostManager.kt`: `applyWidgetStyle` re-applies black/transparent background and white text after each RemoteViews update; restores originals when disabled.
 - `MaskActivity.kt`: red **X** on the selected widget in edit mode removes it; crop rendered by zoom/pan (`graphicsLayer`, pivot 0) inside a clipped box; scroll-restore logic untouched.
 - `SetupScreen.kt`: picker searchable + grouped by app; selected widget has **Crop & styling** dialog (live preview, draggable crop rect, sliders, background modes, white text).
-- `app/build.gradle.kts`: versionCode 7 / `1.4-picker-crop-style`. `applicationId` unchanged; CI restores stable debug keystore from `DEBUG_KEYSTORE_BASE64`, so APK updates over the previous install.
+- UI/icon (1.5-display-ui): app name `Black Display`; new adaptive launcher icon (`drawable/ic_launcher_foreground.xml`) with OLED-black display + widget blocks; setup screen redesigned with hero card and big full-width **Show on display** CTA.
+- `app/build.gradle.kts`: versionCode 8 / `1.5-display-ui`. `applicationId` unchanged; CI restores stable debug keystore from `DEBUG_KEYSTORE_BASE64`, so APK updates over the previous install.
 
 ## Orphans & Pending
 - On-device verification by user required: mask scroll persistence after exit/re-entry, view-mode scrolling, no app launch on widget tap, explicit **Edit** mode selection/move/resize, red **X** removal, crop region correctness, black/transparent/white-text styling on real widgets, picker grouping/search, tap-empty lock, double-tap exit, setup+mask scroll persistence, burn-in horizontal, and update-over-existing-install (same signature).

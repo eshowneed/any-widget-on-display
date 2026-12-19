@@ -318,7 +318,7 @@ Important: an Android overlay cannot reliably hide the status bar or navigation 
 
 ## Manual test checklist
 
-- Install the new debug APK (<code>1.4-picker-crop-style</code>, versionCode 7) **over the existing install** without uninstalling first (same package + same debug signing key).
+- Install the latest debug APK (current: <code>1.5-display-ui</code>, versionCode 8) **over the existing install** without uninstalling first (same package + same debug signing key).
 - Open the picker: confirm search filters by widget/app name and providers are grouped under app headers.
 - For a selected widget, open **Crop & styling**: drag/resize the blue rectangle (or sliders) to a partial region, choose **Black** background and **Force white text**, Apply, enter mask and confirm only that region is shown with dark background/white text.
 - In mask edit mode, long-press/select a widget and tap the red **X**; confirm that widget is removed and the app does not crash.

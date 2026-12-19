@@ -16,12 +16,29 @@
 - [x] `app/build.gradle.kts`: versionCode 7, versionName `1.4-picker-crop-style`.
 - [x] Verified `MaskActivity.kt` and `SetupScreen.kt` structure/imports by re-reading edited regions (brace balance, keys, ranges guarded against `min > max`).
 - [x] Updateability requirement (user): `applicationId` unchanged, versionCode 6 -> 7. Found GitHub workflow at run #70 did NOT have the restore step, so signature changed per run. Recovered run #70's exported `debug.keystore` from artifact `17258684166` and added it as repo secret `DEBUG_KEYSTORE_BASE64` via GitHub web UI. Pushing the local workflow that restores it so next APK updates over run #70's install.
-- [ ] Push all changed source + docs to GitHub via web UI (no local git/gh); trigger CI `Build Debug APK`; wait green; report artifact.
+- [x] Pushed source/docs commits to GitHub: 8d51d41, c555927, a5c4535, 92dfcd6, 92f9954.
+- [x] CI runs 72-75 failed at `:app:compileDebugKotlin` (run 75: https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50378241277) due to `pivot` property + missing `offset` import. Fixed locally (`transformOrigin`, added `offset` import); pushed `cf5581d`.
+- [x] Run #76 green: https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50458659580 (commit `cf5581d23fb28283146de08e652e287ded185118`, `Build Debug APK` success). Steps include **Restore stable debug keystore (if secret set)** = success, build/upload success.
+- [x] Artifacts (run #76): `oled-widget-mask-debug-apk` (artifact 17298245485) and `oled-widget-mask-debug-keystore` (17297666913).
+
+## Updateability (user-requested)
+- `applicationId` unchanged (`com.oled.widgetmask`).
+- Version bumped `versionCode 6 -> 7`, `versionName 1.3.1-scroll-fix -> 1.4-picker-crop-style` (`app/build.gradle.kts`).
+- Signing: recovered run #70 debug keystore and set as GitHub repo secret `DEBUG_KEYSTORE_BASE64`; workflow restores it before build. Run #76 shows restore step succeeded, so the APK should install as an update over the run #70 install (same package + same debug key). I cannot device-verify in this environment; user should confirm on device.
+
+## New request (2026-12-19) — icon + professional settings + big visual mask button
+- User: "make for it an icon that expresses it, and a professional design in settings with a big and visual button to enter the mask with more clear words like \" on display \" or \" show on Display\" or \"fullscreen\" ..."
+- Plan: add adaptive launcher icon (black OLED + widget/frame motif) in vector drawables + mipmap-anydpi; redesign `SetupScreen` top area with big primary "Show on display" CTA and clearer section layout; bump versionCode 8; push+CI.
+- [x] `app/src/main/res/drawable/ic_launcher_foreground.xml`: new OLED-black display frame + widget-block motif (green/cyan/white) to express "widgets on black display".
+- [x] `app/src/main/res/values/strings.xml`: app name changed to `Black Display`.
+- [x] `SetupScreen.kt`: professional top hero card ("Show widgets on black"), big full-width `Show on display` button (56dp), widget count/version row, clearer "Widgets"/"Selected widget"/"OLED protection" sections.
+- [x] `app/build.gradle.kts`: bumped to versionCode 8 / `1.5-display-ui` (keeps update path).
+- [ ] Update README/PROJECT_MAP notes for name/icon/UI, push to GitHub, run CI, confirm green + artifact.
 - [ ] Update local `README.md`, `PROJECT_MAP.md`, then push those docs to GitHub after work is done.
 
 ### Resume notes
 - Work stopped mid-edit is safe: each file edit is complete and compiles syntactically on its own; check the file ends/braces before continuing.
-- Last action before this note: all source edits complete; README/PROJECT_MAP being finalized locally, then GitHub push + CI.
+- Last action: fixed compile errors, pushed `cf5581d`, CI run #76 green with keystore restore step. Local docs updated; push final PROGRESS/doc note to GitHub next.
 - Do NOT change the `LaunchedEffect(p != null)` scroll restore in `MaskActivity.kt` (fragile, verified in run #70).
 
 ## الملخص التقني (حتى 2026-12-18)
