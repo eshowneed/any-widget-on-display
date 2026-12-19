@@ -1,5 +1,5 @@
 ﻿<resources>
-    <string name="app_name">Black Display</string>
+    <string name="app_name">Any Widget on Display</string>
     <string name="mask_hint">Long-press empty space or a widget to edit. Double-tap empty space to exit.</string>
     <string name="overlay_hint">Double-tap to close overlay.</string>
 </resources>
