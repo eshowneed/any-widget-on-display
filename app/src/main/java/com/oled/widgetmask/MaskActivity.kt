@@ -338,7 +338,7 @@ private fun BoxScope.MaskWidgetItem(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        pivot = TransformOrigin(0f, 0f)
+                        transformOrigin = TransformOrigin(0f, 0f)
                         val sx = 1f / cropW
                         val sy = 1f / cropH
                         scaleX = sx
