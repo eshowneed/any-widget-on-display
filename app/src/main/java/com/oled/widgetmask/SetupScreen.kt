@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -54,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -87,7 +89,7 @@ fun SetupScreen(
     val scope = rememberCoroutineScope()
     val prefs by MaskPrefsRepo.flow(context).collectAsState(initial = null)
 
-    var pendingWidgetId by remember { mutableStateOf<Int?>(null) }
+    var pendingWidgetId by rememberSaveable { mutableStateOf<Int?>(null) }
     var pendingAppWidgetInfo by remember { mutableStateOf<AppWidgetProviderInfo?>(null) }
     var showPicker by remember { mutableStateOf(false) }
     var showCropDialog by remember { mutableStateOf(false) }
@@ -96,59 +98,135 @@ fun SetupScreen(
 
     LaunchedEffect(Unit) { MaskPrefsRepo.ensureMigrated(context) }
 
+    fun clearPending() {
+        pendingWidgetId = null
+        pendingAppWidgetInfo = null
+    }
+
+    fun addBoundWidget(appWidgetId: Int, info: AppWidgetProviderInfo?) {
+        val resolved = info ?: hostManager.getInfo(appWidgetId)
+        if (resolved == null) {
+            hostManager.deleteId(appWidgetId)
+            Toast.makeText(context, "Could not load widget info. Please try again.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch {
+            MaskPrefsRepo.addWidget(
+                context = context,
+                appWidgetId = appWidgetId,
+                widthDp = resolved.minWidth.coerceAtLeast(120).dpToApproxDp(),
+                heightDp = resolved.minHeight.coerceAtLeast(80).dpToApproxDp()
+            )
+        }
+    }
+
     val configureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val appWidgetId = pendingWidgetId
-        val info = pendingAppWidgetInfo
-        if (result.resultCode == Activity.RESULT_OK && appWidgetId != null && info != null) {
-            scope.launch {
-                MaskPrefsRepo.addWidget(
-                    context = context,
-                    appWidgetId = appWidgetId,
-                    widthDp = info.minWidth.coerceAtLeast(120).dpToApproxDp(),
-                    heightDp = info.minHeight.coerceAtLeast(80).dpToApproxDp()
-                )
-            }
-        } else if (appWidgetId != null) {
-            hostManager.deleteId(appWidgetId)
+        val returnedId = result.data?.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        val appWidgetId = if (returnedId != AppWidgetManager.INVALID_APPWIDGET_ID) returnedId else pendingWidgetId
+        val info = pendingAppWidgetInfo ?: appWidgetId?.let { hostManager.getInfo(it) }
+        clearPending()
+
+        if (appWidgetId == null || appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            Toast.makeText(context, "Widget setup was cancelled.", Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
         }
-        pendingWidgetId = null
-        pendingAppWidgetInfo = null
+
+        if (result.resultCode == Activity.RESULT_OK) {
+            addBoundWidget(appWidgetId, info)
+        } else {
+            hostManager.deleteId(appWidgetId)
+            Toast.makeText(context, "Widget setup was cancelled.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchConfigure(appWidgetId: Int, info: AppWidgetProviderInfo) {
+        val configure = info.configure
+        if (configure == null) {
+            addBoundWidget(appWidgetId, info)
+            return
+        }
+        pendingWidgetId = appWidgetId
+        pendingAppWidgetInfo = info
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+            component = configure
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+        }
+        runCatching {
+            configureLauncher.launch(intent)
+        }.onFailure {
+            clearPending()
+            // Some widgets expose non-exported or incompatible configure activities;
+            // keep the bound widget if valid instead of silently dropping it.
+            if (hostManager.getInfo(appWidgetId) != null) {
+                addBoundWidget(appWidgetId, info)
+            } else {
+                hostManager.deleteId(appWidgetId)
+                Toast.makeText(context, "Could not open widget configuration.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val bindLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val returnedId = result.data?.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        val appWidgetId = if (returnedId != AppWidgetManager.INVALID_APPWIDGET_ID) returnedId else pendingWidgetId
+        val info = pendingAppWidgetInfo ?: appWidgetId?.let { hostManager.getInfo(it) }
+        clearPending()
+
+        if (appWidgetId == null || appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            Toast.makeText(context, "Widget permission was cancelled.", Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+
+        if (result.resultCode == Activity.RESULT_OK) {
+            val resolvedInfo = hostManager.getInfo(appWidgetId) ?: info
+            if (resolvedInfo == null) {
+                hostManager.deleteId(appWidgetId)
+                Toast.makeText(context, "Could not bind widget. Please try again.", Toast.LENGTH_SHORT).show()
+            } else if (resolvedInfo.configure != null) {
+                launchConfigure(appWidgetId, resolvedInfo)
+            } else {
+                addBoundWidget(appWidgetId, resolvedInfo)
+            }
+        } else {
+            hostManager.deleteId(appWidgetId)
+            Toast.makeText(context, "Widget permission was denied.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun bindAndMaybeConfigure(info: AppWidgetProviderInfo) {
         val appWidgetId = hostManager.allocateId()
         val bound = hostManager.canBind(appWidgetId, info.provider)
         if (!bound) {
+            pendingWidgetId = appWidgetId
+            pendingAppWidgetInfo = info
             val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+                }
             }
-            context.startActivity(bindIntent)
-            hostManager.deleteId(appWidgetId)
+            runCatching {
+                bindLauncher.launch(bindIntent)
+            }.onFailure {
+                clearPending()
+                hostManager.deleteId(appWidgetId)
+                Toast.makeText(context, "Could not request widget permission.", Toast.LENGTH_SHORT).show()
+            }
             return
         }
 
-        val configure = info.configure
-        if (configure != null) {
-            pendingWidgetId = appWidgetId
-            pendingAppWidgetInfo = info
-            val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
-                component = configure
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-            }
-            configureLauncher.launch(intent)
-        } else {
-            scope.launch {
-                MaskPrefsRepo.addWidget(
-                    context = context,
-                    appWidgetId = appWidgetId,
-                    widthDp = info.minWidth.coerceAtLeast(120).dpToApproxDp(),
-                    heightDp = info.minHeight.coerceAtLeast(80).dpToApproxDp()
-                )
-            }
-        }
+        launchConfigure(appWidgetId, info)
     }
 
     fun refreshProviders() {
