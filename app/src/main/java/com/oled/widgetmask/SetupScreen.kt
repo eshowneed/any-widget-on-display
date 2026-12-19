@@ -233,12 +233,12 @@ fun SetupScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Show widgets on black",
+                        text = "Any widget, on display",
                         style = MaterialTheme.typography.headlineSmall
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Show your widgets on a pure black screen to reduce OLED burn-in and distractions.",
+                        text = "Pick any Android widget and show it fullscreen on a pure-black OLED display.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
