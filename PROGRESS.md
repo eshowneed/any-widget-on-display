@@ -65,7 +65,9 @@
 - User asked in Arabic what a license is, then chose "أضف MIT" (add MIT).
 - [x] Added root `LICENSE` with standard MIT text, copyright `2026 eshowneed`.
 - [x] README/PROJECT_MAP updated to state MIT.
-- [ ] Push license + docs to GitHub, confirm CI green, refresh local APK path.
+- [x] Pushed as `3ef420d` (LICENSE + README + PROJECT_MAP + PROGRESS). GitHub API confirms `license.spdx_id = MIT`.
+- [x] CI run #92 green: https://github.com/eshowneed/any-widget-on-display/actions/runs/50463346859; APK artifact id `17299348178`.
+- [x] Local APK refreshed from run #92: `C:\Users\Monib\Documents\Default Project\latest-apk\app-debug.apk` (16,300,788 bytes), versioned copy `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.6-run92.apk`; SHA256 `72CBA28C1613589BFD99E199D6899A9AE7F639340EE03E3750611C8FC3AA94E6`.
 
 ### Future backlog (user said "keep for later", 2026-12-19)
 - In the setup/settings page, each picked widget should show its own preview.
