@@ -11,30 +11,29 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.7-bind-fix"
+        versionCode = 11
+        versionName = "1.8-stable-signing"
 
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
-    // Pin the debug signing key so CI builds can update over each other.
-    // On GitHub runners the SDK keystore at ANDROID_HOME/.android/debug.keystore
-    // is stable; AGP's implicit default is not. Local builds without it keep
-    // Android's normal auto-generated debug key.
+    // CI writes a known-good PKCS#12 debug keystore and points CI_DEBUG_KEYSTORE at it.
+    // Pinning it explicitly stops AGP from generating a fresh debug key on every run.
+    // Local builds without CI_DEBUG_KEYSTORE keep Android's normal auto-generated key.
     signingConfigs {
-        val sdkDebugKeystore = File(
-            System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT") ?: "",
-            ".android/debug.keystore"
-        )
-        if (sdkDebugKeystore.isFile) {
-            getByName("debug") {
-                storeFile = sdkDebugKeystore
-                storeType = "PKCS12"
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
+        val ciKeystorePath = System.getenv("CI_DEBUG_KEYSTORE")
+        if (!ciKeystorePath.isNullOrBlank()) {
+            val ciKeystore = File(ciKeystorePath)
+            if (ciKeystore.isFile) {
+                getByName("debug") {
+                    storeFile = ciKeystore
+                    storeType = "PKCS12"
+                    storePassword = "android"
+                    keyAlias = "androiddebugkey"
+                    keyPassword = "android"
+                }
             }
         }
     }
