@@ -58,9 +58,24 @@
 - [x] Artifacts run #90: APK id `17298828693`, keystore id `17299796064`.
 - [x] Fresh local APK downloaded: `C:\Users\Monib\Documents\Default Project\latest-apk\app-debug.apk` (16,300,788 bytes); versioned copy `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.6-run90.apk`; SHA256 `FD24A8858385E867DF4028F593A2AC8D835FE3710F4474978A817DEC1F988E9F`.
 - [x] Updateability preserved: same `applicationId`, versionCode 9, same debug key; install over the old APK without uninstalling.
+- [x] Final docs sync pushed as `c2c3ce5`; CI run #91 green (docs-only rerun of the same v1.6 code): https://github.com/eshowneed/any-widget-on-display/actions/runs/50462557192. APK artifact id `17299142504`.
+- [x] Latest local APK refreshed from run #91: `C:\Users\Monib\Documents\Default Project\latest-apk\app-debug.apk` (16,300,788 bytes), versioned copy `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.6-run91.apk`; SHA256 `528D28A869491C04EEB1F560D891C8B74A6086813F4CC48E1F2107458B84FAF1`.
+
+## License (2026-12-19)
+- User asked in Arabic what a license is, then chose "أضف MIT" (add MIT).
+- [x] Added root `LICENSE` with standard MIT text, copyright `2026 eshowneed`.
+- [x] README/PROJECT_MAP updated to state MIT.
+- [ ] Push license + docs to GitHub, confirm CI green, refresh local APK path.
+
+### Future backlog (user said "keep for later", 2026-12-19)
+- In the setup/settings page, each picked widget should show its own preview.
+- Each picked widget row should have a **Settings** button next to **Remove**.
+- **Remove** must ask the user to confirm before deleting.
+- Move per-widget controls (width, height, crop & styling, etc.) inside that per-widget **Settings** button instead of showing them inline.
+- Crop editor should have a movable square handle in **each corner**, not only one bottom-right handle.
 
 ### Resume notes
-- All requested GitHub metadata/rename/icon/app-name work is done and CI-verified; final docs sync is the only remaining push.
+- All requested GitHub metadata/rename/icon/app-name work is done and CI-verified; final docs sync pushed in `c2c3ce5`.
 - Do NOT change the `LaunchedEffect(p != null)` scroll restore in `MaskActivity.kt` (fragile, verified in run #70).
 
 ## الملخص التقني (حتى 2026-12-18)

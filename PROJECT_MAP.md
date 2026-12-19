@@ -57,7 +57,7 @@ Support multiple mask widgets (unlimited) with independent position/size, manage
 - GitHub About filled: description, homepage, and topics (`android`, `kotlin`, `jetpack-compose`, `android-widget`, `oled`, `amoled`, `fullscreen`, `black-screen`, `mobile-app`). Social preview image uploaded.
 - New repo assets: `docs/any-widget-on-display-icon.png` and `docs/social-preview.png`; README rewritten for search terms and current v1.6 info.
 - `app/build.gradle.kts`: versionCode 9 / `1.6-any-widget-on-display`.
-- License intentionally untouched (legal choice for repo owner).
+- License: MIT added in root `LICENSE` (owner chose MIT on 2026-12-19); GitHub detects it as MIT.
 
 ## Orphans & Pending
 - On-device verification by user required: mask scroll persistence after exit/re-entry, view-mode scrolling, no app launch on widget tap, explicit **Edit** mode selection/move/resize, red **X** removal, crop region correctness, black/transparent/white-text styling on real widgets, picker grouping/search, tap-empty lock, double-tap exit, setup+mask scroll persistence, burn-in horizontal, and update-over-existing-install (same signature).

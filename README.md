@@ -212,4 +212,4 @@ README.md
 
 ## License
 
-No license has been specified in this repository. Add a `LICENSE` file if you want to define reuse terms.
+MIT License — see [`LICENSE`](LICENSE). You may use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the source, provided the copyright notice and permission notice are included. The software is provided "as is", without warranty.
