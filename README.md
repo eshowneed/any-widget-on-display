@@ -1,4 +1,4 @@
-﻿<p align="center">
+<p align="center">
   <img src="docs/any-widget-on-display-icon.png" alt="Any Widget on Display icon" width="112" />
 </p>
 
@@ -8,7 +8,20 @@
 
 **Any Widget on Display** is a native Android app that shows **any Android AppWidget fullscreen on a pure-black OLED/AMOLED display**. Pick widgets from any installed app, arrange them, crop them, and open a distraction-free black display. Black pixels are unpowered on OLED screens, so unused screen area is effectively off while your widgets stay visible.
 
-Keywords: Android AppWidget host, fullscreen widget display, OLED black screen, AMOLED widget board, pure black widget canvas, home screen alternative.
+## Why it exists
+
+Some widgets are worth glancing at often — for example, a prayer-times widget showing how much time is left until the next prayer. The usual way to check means waking the phone, unlocking it, and swiping to find the app or widget, over and over. Leaving the screen on with a normal app avoids that friction, but it wastes battery because most of the screen is still lit.
+
+Any Widget on Display solves this by keeping only the widget content you care about visible on a pure-black (`#000000`) canvas. On OLED/AMOLED screens, black pixels are actually off, so the display uses far less power while the exact numbers or information you need stay on screen.
+
+Keywords: Android AppWidget host, fullscreen widget display, OLED black screen, AMOLED widget board, pure black widget canvas, home screen alternative, prayer time widget display, always-on widget.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/Screenshot_20261219_075220_Black Display.jpg" alt="Any Widget on Display setup screen screenshot" width="280" />
+  <img src="docs/screenshots/Screenshot_20261219_075226_Black Display.jpg" alt="Any Widget on Display fullscreen mask screenshot" width="280" />
+</p>
 
 **Repository:** https://github.com/eshowneed/any-widget-on-display  
 **App name:** Any Widget on Display  
@@ -34,7 +47,7 @@ Artifacts expire after a period of time. If a direct artifact link no longer wor
 
 ---
 
-## Why use it
+## What it does
 
 - **Any widget, one black display:** host AppWidgets from multiple apps at once, not just a single widget.
 - **Real OLED black:** the fullscreen canvas is exactly `#000000`; immersive mode hides status and navigation bars.
