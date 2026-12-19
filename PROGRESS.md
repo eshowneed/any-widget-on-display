@@ -39,6 +39,8 @@
 - [x] Artifacts run #81: `oled-widget-mask-debug-apk` id 17297563377, `oled-widget-mask-debug-keystore` id 17298466840.
 - [x] Updateability preserved: `applicationId` unchanged, versionCode 8, same debug key restored; APK installs over previous build.
 - [x] Final local `PROGRESS.md` pushed as `bbb64c...` (docs-only commit).
+- [x] User rule added to `AGENTS.md`: ALWAYS provide a local APK path after any new APK; do not report CI success alone.
+- [x] Latest APK downloaded locally from run #83 (`5a86ac4`, docs-only rerun of 1.5-display-ui) artifact id `17298053255`: `C:\Users\Monib\Documents\Default Project\latest-apk\app-debug.apk` (16,300,772 bytes). Source ZIP kept beside it as `oled-widget-mask-debug-apk.zip`.
 - [ ] Update local `README.md`, `PROJECT_MAP.md`, then push those docs to GitHub after work is done.
 
 ### Resume notes
