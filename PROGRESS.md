@@ -33,7 +33,11 @@
 - [x] `app/src/main/res/values/strings.xml`: app name changed to `Black Display`.
 - [x] `SetupScreen.kt`: professional top hero card ("Show widgets on black"), big full-width `Show on display` button (56dp), widget count/version row, clearer "Widgets"/"Selected widget"/"OLED protection" sections.
 - [x] `app/build.gradle.kts`: bumped to versionCode 8 / `1.5-display-ui` (keeps update path).
-- [ ] Update README/PROJECT_MAP notes for name/icon/UI, push to GitHub, run CI, confirm green + artifact.
+- [x] README/PROJECT_MAP updated for `Black Display`, new icon, hero CTA, v1.5; pushed with docs commit.
+- [x] GitHub commits for this batch: `2de4e30` icon, `cb22658` rename, `cbf67f1` setup UI, `e2d74ac` version 8, `5a86ac4` docs.
+- [x] CI run #81 green: https://github.com/eshowneed/oled-widget-mask-debug/actions/runs/50459382094 (commit `5a86ac4512d46a1fbeb3cbe3f28f6682b1e904fe`). All steps success incl. **Restore stable debug keystore**, build, artifacts.
+- [x] Artifacts run #81: `oled-widget-mask-debug-apk` id 17297563377, `oled-widget-mask-debug-keystore` id 17298466840.
+- [x] Updateability preserved: `applicationId` unchanged, versionCode 8, same debug key restored; APK installs over previous build.
 - [ ] Update local `README.md`, `PROJECT_MAP.md`, then push those docs to GitHub after work is done.
 
 ### Resume notes
