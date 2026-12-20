@@ -270,13 +270,18 @@ private fun BoxScope.MaskWidgetItem(
     onRemove: () -> Unit
 ) {
     val density = LocalDensity.current
-    val hostView = remember(widget.appWidgetId) {
-        val info = hostManager.getInfo(widget.appWidgetId)
-        if (info != null) hostManager.createHostView(info, widget.appWidgetId, widget.widthDp, widget.heightDp) else null
+    val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
+    // The host renders at the provider's native size; the resize handle changes only the
+    // visual scale. This makes widget text and icons grow/shrink with the frame instead of
+    // staying at their original sp size inside a bigger empty box.
+    val baseWidth = info?.minWidth?.coerceAtLeast(120) ?: widget.widthDp
+    val baseHeight = info?.minHeight?.coerceAtLeast(80) ?: widget.heightDp
+    val hostView = remember(widget.appWidgetId, baseWidth, baseHeight) {
+        info?.let { hostManager.createHostView(it, widget.appWidgetId, baseWidth, baseHeight) }
     }
 
-    DisposableEffect(hostView, widget.widthDp, widget.heightDp) {
-        if (hostView != null) hostManager.updateSize(hostView, widget.widthDp, widget.heightDp)
+    DisposableEffect(hostView, baseWidth, baseHeight) {
+        if (hostView != null) hostManager.updateSize(hostView, baseWidth, baseHeight)
         onDispose { }
     }
 
@@ -330,21 +335,22 @@ private fun BoxScope.MaskWidgetItem(
                     }
                 },
                 update = { view ->
-                    hostManager.updateSize(view, widget.widthDp, widget.heightDp)
+                    hostManager.updateSize(view, baseWidth, baseHeight)
                     hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
                     view.isClickable = false
                     view.isLongClickable = false
                     view.isFocusable = false
                     view.isFocusableInTouchMode = false
                 },
-                // Zoom/pan the rendered widget so only the chosen crop region is visible.
-                // Parent Box clips the overflow.
+                // Visual scale from the resize handle + crop zoom/pan. Parent Box clips overflow.
                 modifier = Modifier
-                    .fillMaxSize()
+                    .size(baseWidth.dp, baseHeight.dp)
                     .graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0f)
-                        val sx = 1f / cropW
-                        val sy = 1f / cropH
+                        val visualScaleX = widget.widthDp.toFloat() / baseWidth
+                        val visualScaleY = widget.heightDp.toFloat() / baseHeight
+                        val sx = visualScaleX / cropW
+                        val sy = visualScaleY / cropH
                         scaleX = sx
                         scaleY = sy
                         translationX = -cropX * size.width * sx
