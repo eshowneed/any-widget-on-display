@@ -97,7 +97,7 @@ class MaskOverlayService : Service() {
                             detectTapGestures(onDoubleTap = { stopSelf() })
                         }
                 ) {
-                    val widgets = p?.widgets.orEmpty()
+                    val widgets = p?.widgets.orEmpty().filter { it.visible }
                     widgets.forEach { widget ->
                         key(widget.id, widget.appWidgetId) {
                             val hostView = remember(widget.appWidgetId) {
@@ -122,7 +122,10 @@ class MaskOverlayService : Service() {
                                                 isLongClickable = false
                                             }
                                         },
-                                        update = { view -> hostManager.updateSize(view, widget.widthDp, widget.heightDp) },
+                                        update = { view ->
+                                            hostManager.updateSize(view, widget.widthDp, widget.heightDp)
+                                            hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
+                                        },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
