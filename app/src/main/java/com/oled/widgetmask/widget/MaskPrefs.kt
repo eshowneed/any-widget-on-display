@@ -1,4 +1,4 @@
-﻿package com.oled.widgetmask.widget
+package com.oled.widgetmask.widget
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -31,7 +31,9 @@ data class MaskWidget(
     // Best-effort styling overrides applied to the widget's view tree.
     // 0 = keep widget's own background, 1 = transparent, 2 = force black (most reliable on OLED).
     val backgroundMode: Int = 0,
-    val forceWhiteText: Boolean = false
+    val forceWhiteText: Boolean = false,
+    // Hidden widgets stay in the list/config but are not rendered in the mask.
+    val visible: Boolean = true
 )
 
 data class MaskPrefs(
@@ -235,7 +237,8 @@ object MaskPrefsRepo {
                             cropWidth = o.optDouble("cropWidth", 1.0).toFloat().coerceIn(0.05f, 1f),
                             cropHeight = o.optDouble("cropHeight", 1.0).toFloat().coerceIn(0.05f, 1f),
                             backgroundMode = o.optInt("backgroundMode", 0).coerceIn(0, 2),
-                            forceWhiteText = o.optBoolean("forceWhiteText", false)
+                            forceWhiteText = o.optBoolean("forceWhiteText", false),
+                            visible = o.optBoolean("visible", true)
                         )
                     )
                 }
@@ -260,6 +263,7 @@ object MaskPrefsRepo {
                     .put("cropHeight", w.cropHeight.toDouble())
                     .put("backgroundMode", w.backgroundMode)
                     .put("forceWhiteText", w.forceWhiteText)
+                    .put("visible", w.visible)
             )
         }
         return arr.toString()
