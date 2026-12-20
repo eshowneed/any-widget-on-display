@@ -163,3 +163,11 @@
 - `scaleContent = false` keeps native text size (old behaviour); `true` grows/shrinks text/icons with the frame.
 - Settings text reorganized: two short labeled rows on cards, resize-mode section with helper text, and an explicit "crop never resizes text" note. Crop editor wording updated likewise.
 - Next: push these 6 files to GitHub main, trigger CI, confirm green, download APK, report exact local path + SHA256.
+
+### Push status + NEW user request (2026-12-20, ongoing)
+- GitHub web-editor push attempt: `MaskActivity.kt` committed correctly and remote == local. The other 5 files (SetupScreen.kt, MaskPrefs.kt, WidgetHostManager.kt, build.gradle.kts, PROGRESS.md) were pasted WITHOUT select-all first, so remote content is DOUBLED (e.g. SetupScreen remote 151124 chars vs local 78213). Must replace those 5 remote files cleanly before CI.
+- Working around: no local git/gh CLI, no GITHUB_TOKEN. Using browser web editor; CodeMirror paste replaced only part / appended. Investigating reliable full-document replacement.
+- NEW user request: "the tree bottom buttons of the system are always on while the mask in full screen, it is better for it to not be active tell exit the mask, or when swap on the tree buttoms to wake up". Plan: hide system navigation/status bars in fullscreen MaskActivity via `WindowInsetsControllerCompat.hide(WindowInsetsCompat.Type.systemBars())`, and reveal them on a swipe up from the bottom edge (or on exit). Keep widget gesture handling intact.
+- Nav-bar fix implemented locally in `MaskActivity.kt`: `hideSystemBars()` in onCreate/onStart/onWindowFocusChanged using `WindowInsetsControllerCompat.hide(systemBars)` + `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`. System bottom buttons are hidden in fullscreen; swipe from screen edge shows them temporarily, then they auto-hide.
+- Reliable GitHub web-editor push sequence found: navigate to `/edit/main/<path>`, focus `.cm-content`, `browser.press Control+A` (sets CodeMirror internal selection), then dispatch `ClipboardEvent('paste')` with full content. SetupScreen.kt already re-pushed this way and verified equal (78213 chars). Remaining: MaskActivity.kt, MaskPrefs.kt, WidgetHostManager.kt, build.gradle.kts, PROGRESS.md.
+- Immediate next: (1) push remaining 5 files with reliable sequence, (2) trigger CI, verify green + signing, (3) download APK, report exact path + SHA256.
