@@ -757,7 +757,6 @@ private fun WidgetPreview(
                     },
                     update = { view ->
                         // Keep this preview live even if a dialog created a newer host view.
-                        hostManager.refreshHostView(view, widget.appWidgetId)
                         hostManager.updateSize(view, nativeW, nativeH)
                         hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
                         view.isClickable = false
