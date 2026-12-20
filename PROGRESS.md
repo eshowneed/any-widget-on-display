@@ -126,3 +126,9 @@
 ### Scaling vs cropping clarification + fix (2026-12-20)
 - User asked difference: mask resize handle changes outer widthDp/heightDp; crop editor changes the visible window inside (cropX/Y/W/H).
 - User noted resizing did not scale widget text. Fixed in MaskActivity: host view now renders at provider native min size, and the resize handle applies a visual scale transform so text/icons grow/shrink with the frame. Crop zoom/pan is combined with that scale. Pending CI + device check.
+
+### CI failure + fix (2026-12-20)
+- CI run #115 (`db5be91`) failed at Kotlin compile; run #117 (`a7e0e62`, after missing import fix) failed the same way.
+- Downloaded job logs and confirmed the only compile errors were `SetupScreen.kt:1427/1428 Unresolved reference: displayW/displayH` in the new 4-corner crop frame size.
+- Fixed locally by sizing the crop rectangle from `displayWpx/displayHpx` via the existing `Int.toDp(density)` helper, matching the offset/dim calculations.
+- Next: push this fix, re-run CI on `main`, download the green APK, and report exact local path + SHA256.
