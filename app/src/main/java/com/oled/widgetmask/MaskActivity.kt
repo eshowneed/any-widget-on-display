@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,7 +46,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.oled.widgetmask.ui.theme.OledWidgetMaskTheme
@@ -212,43 +214,47 @@ private fun MaskScreen(
 
                 visibleWidgets.forEach { widget ->
                     key(widget.id, widget.appWidgetId) {
-                        MaskWidgetItem(
-                            hostManager = hostManager,
-                            widget = widget,
-                            selected = editMode && widget.id == selectedId,
-                            editMode = editMode,
-                            nudgeX = if (p?.burnInEnabled == true) horizontalNudgeDp else 0,
-                            nudgeY = if (p?.burnInEnabled == true) verticalNudgeDp else 0,
-                            onSelect = {
-                                selectedId = widget.id
-                                editMode = true
-                            },
-                            onMove = { dx, dy ->
-                                scope.launch {
-                                    MaskPrefsRepo.updateWidget(context, widget.id) {
-                                        it.copy(offsetXDp = it.offsetXDp + dx, offsetYDp = it.offsetYDp + dy)
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            MaskWidgetItem(
+                                hostManager = hostManager,
+                                widget = widget,
+                                selected = editMode && widget.id == selectedId,
+                                editMode = editMode,
+                                nudgeX = if (p?.burnInEnabled == true) horizontalNudgeDp else 0,
+                                nudgeY = if (p?.burnInEnabled == true) verticalNudgeDp else 0,
+                                onSelect = {
+                                    selectedId = widget.id
+                                    editMode = true
+                                },
+                                onMove = { dx, dy ->
+                                    scope.launch {
+                                        MaskPrefsRepo.updateWidget(context, widget.id) {
+                                            it.copy(offsetXDp = it.offsetXDp + dx, offsetYDp = it.offsetYDp + dy)
+                                        }
+                                    }
+                                },
+                                onResize = { nx, ny, nw, nh ->
+                                    scope.launch {
+                                        MaskPrefsRepo.updateWidget(context, widget.id) {
+                                            it.copy(
+                                                widthDp = nw.coerceIn(120, 1200),
+                                                heightDp = nh.coerceIn(80, 1200),
+                                                offsetXDp = nx,
+                                                offsetYDp = ny
+                                            )
+                                        }
+                                    }
+                                },
+                                onRemove = {
+                                    scope.launch {
+                                        val appWidgetId = widget.appWidgetId
+                                        MaskPrefsRepo.removeWidget(context, widget.id)
+                                        hostManager.deleteId(appWidgetId)
+                                        selectedId = null
                                     }
                                 }
-                            },
-                            onResize = { dw, dh ->
-                                scope.launch {
-                                    MaskPrefsRepo.updateWidget(context, widget.id) {
-                                        it.copy(
-                                            widthDp = (it.widthDp + dw.roundToInt()).coerceIn(120, 1200),
-                                            heightDp = (it.heightDp + dh.roundToInt()).coerceIn(80, 1200)
-                                        )
-                                    }
-                                }
-                            },
-                            onRemove = {
-                                scope.launch {
-                                    val appWidgetId = widget.appWidgetId
-                                    MaskPrefsRepo.removeWidget(context, widget.id)
-                                    hostManager.deleteId(appWidgetId)
-                                    selectedId = null
-                                }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
@@ -266,7 +272,7 @@ private fun BoxScope.MaskWidgetItem(
     nudgeY: Int,
     onSelect: () -> Unit,
     onMove: (dxDp: Float, dyDp: Float) -> Unit,
-    onResize: (dwDp: Float, dhDp: Float) -> Unit,
+    onResize: (xDp: Float, yDp: Float, widthDp: Int, heightDp: Int) -> Unit,
     onRemove: () -> Unit
 ) {
     val density = LocalDensity.current
@@ -300,123 +306,180 @@ private fun BoxScope.MaskWidgetItem(
         return
     }
 
-    val framePadding = 10.dp
     val handleSize = 28.dp
     val cropX = widget.cropX.coerceIn(0f, 1f)
     val cropY = widget.cropY.coerceIn(0f, 1f)
     val cropW = widget.cropWidth.coerceIn(0.05f, 1f)
     val cropH = widget.cropHeight.coerceIn(0.05f, 1f)
 
+    // Frame, content and handles share exactly the same box, so the frame always follows
+    // the widget when it moves or resizes. No extra padding is applied to the frame.
     Box(
         modifier = Modifier
             .align(Alignment.TopStart)
             .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
-    ) {
-        Box(
-            modifier = Modifier
-                .then(if (selected) Modifier.padding(framePadding) else Modifier)
-                .size(widget.widthDp.dp, widget.heightDp.dp)
-                .clipToBounds()
-                .then(
-                    if (selected) Modifier.border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
-                    else Modifier
-                )
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
-                    hostView.apply {
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        // Prevent widget PendingIntent clicks from leaving the mask.
-                        isClickable = false
-                        isLongClickable = false
-                        isFocusable = false
-                        isFocusableInTouchMode = false
-                    }
-                },
-                update = { view ->
-                    hostManager.updateSize(view, baseWidth, baseHeight)
-                    hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
-                    view.isClickable = false
-                    view.isLongClickable = false
-                    view.isFocusable = false
-                    view.isFocusableInTouchMode = false
-                },
-                // Visual scale from the resize handle + crop zoom/pan. Parent Box clips overflow.
-                modifier = Modifier
-                    .size(baseWidth.dp, baseHeight.dp)
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        val visualScaleX = widget.widthDp.toFloat() / baseWidth
-                        val visualScaleY = widget.heightDp.toFloat() / baseHeight
-                        val sx = visualScaleX / cropW
-                        val sy = visualScaleY / cropH
-                        scaleX = sx
-                        scaleY = sy
-                        translationX = -cropX * size.width * sx
-                        translationY = -cropY * size.height * sy
-                    }
+            .size(widget.widthDp.dp, widget.heightDp.dp)
+            .then(
+                if (selected) Modifier.border(2.dp, Color(0xFF4A90E2), RoundedCornerShape(4.dp))
+                else Modifier
             )
-
-            // Widget touches stay inside the mask. In edit mode they select/move;
-            // in view mode a long-press selects and enters edit mode.
-            if (editMode) {
-                if (selected) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(widget.id) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val dxDp = with(density) { dragAmount.x.toDp().value }
-                                    val dyDp = with(density) { dragAmount.y.toDp().value }
-                                    onMove(dxDp, dyDp)
-                                }
-                            }
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(widget.id) {
-                                detectTapGestures(
-                                    onTap = { onSelect() },
-                                    onLongPress = { onSelect() }
-                                )
-                            }
-                    )
+            .clipToBounds()
+    ) {
+        AndroidView(
+            factory = { _ ->
+                (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
+                hostView.apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    // Prevent widget PendingIntent clicks from leaving the mask.
+                    isClickable = false
+                    isLongClickable = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
                 }
+            },
+            update = { view ->
+                hostManager.refreshHostView(view, widget.appWidgetId)
+                hostManager.updateSize(view, baseWidth, baseHeight)
+                hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
+                view.isClickable = false
+                view.isLongClickable = false
+                view.isFocusable = false
+                view.isFocusableInTouchMode = false
+            },
+            // Crop changes only the visible window. scaleContent decides whether the
+            // resize handle also grows/shrinks text and icons.
+            modifier = Modifier
+                .size(baseWidth.dp, baseHeight.dp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    val contentScaleX = if (widget.scaleContent) widget.widthDp.toFloat() / baseWidth else 1f
+                    val contentScaleY = if (widget.scaleContent) widget.heightDp.toFloat() / baseHeight else 1f
+                    val sx = contentScaleX / cropW
+                    val sy = contentScaleY / cropH
+                    scaleX = sx
+                    scaleY = sy
+                    translationX = -cropX * size.width * sx
+                    translationY = -cropY * size.height * sy
+                }
+        )
+
+        // Widget touches stay inside the mask. In edit mode they select/move;
+        // in view mode a long-press selects and enters edit mode.
+        if (editMode) {
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(widget.id) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                val dxDp = with(density) { dragAmount.x.toDp().value }
+                                val dyDp = with(density) { dragAmount.y.toDp().value }
+                                onMove(dxDp, dyDp)
+                            }
+                        }
+                )
             } else {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(widget.id) {
-                            detectTapGestures(onLongPress = { onSelect() })
+                            detectTapGestures(
+                                onTap = { onSelect() },
+                                onLongPress = { onSelect() }
+                            )
                         }
                 )
             }
-        }
-
-        if (selected) {
+        } else {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(handleSize)
-                    .background(Color(0xFF4A90E2), RoundedCornerShape(4.dp))
+                    .fillMaxSize()
                     .pointerInput(widget.id) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            val dwDp = with(density) { dragAmount.x.toDp().value }
-                            val dhDp = with(density) { dragAmount.y.toDp().value }
-                            onResize(dwDp, dhDp)
-                        }
+                        detectTapGestures(onLongPress = { onSelect() })
                     }
             )
+        }
+    }
 
-            // X appears only for the long-pressed/selected widget in edit mode.
+    if (selected) {
+        // Geometry is captured once per drag so async prefs writes during the drag
+        // cannot skew the rectangle we are computing from.
+        var start by remember(widget.id) { mutableStateOf<FloatArray?>(null) }
+        var accDx by remember(widget.id) { mutableStateOf(0f) }
+        var accDy by remember(widget.id) { mutableStateOf(0f) }
+
+        fun commitCorner(corner: Int) {
+            val s = start ?: return
+            val sx = s[0]; val sy = s[1]; val sw = s[2]; val sh = s[3]
+            val dx = accDx; val dy = accDy
+            var nx = sx; var ny = sy; var nw = sw; var nh = sh
+            when (corner) {
+                1 -> { // top-left: right/bottom edges stay pinned
+                    nw = (sw - dx).coerceIn(120f, 1200f)
+                    nh = (sh - dy).coerceIn(80f, 1200f)
+                    nx = sx + sw - nw
+                    ny = sy + sh - nh
+                }
+                2 -> { // top-right: left/bottom edges stay pinned
+                    nw = (sw + dx).coerceIn(120f, 1200f)
+                    nh = (sh - dy).coerceIn(80f, 1200f)
+                    ny = sy + sh - nh
+                }
+                3 -> { // bottom-left: right/top edges stay pinned
+                    nw = (sw - dx).coerceIn(120f, 1200f)
+                    nh = (sh + dy).coerceIn(80f, 1200f)
+                    nx = sx + sw - nw
+                }
+                else -> { // bottom-right: left/top edges stay pinned
+                    nw = (sw + dx).coerceIn(120f, 1200f)
+                    nh = (sh + dy).coerceIn(80f, 1200f)
+                }
+            }
+            onResize(nx, ny, nw.roundToInt(), nh.roundToInt())
+        }
+
+        fun cornerHandle(corner: Int, alignment: Alignment): Modifier = Modifier
+            .align(alignment)
+            .size(handleSize)
+            .background(Color(0xFF4A90E2), RoundedCornerShape(4.dp))
+            .pointerInput(widget.id) {
+                detectDragGestures(
+                    onDragStart = {
+                        start = floatArrayOf(
+                            widget.offsetXDp, widget.offsetYDp,
+                            widget.widthDp.toFloat(), widget.heightDp.toFloat()
+                        )
+                        accDx = 0f
+                        accDy = 0f
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        accDx += with(density) { dragAmount.x.toDp().value }
+                        accDy += with(density) { dragAmount.y.toDp().value }
+                        commitCorner(corner)
+                    },
+                    onDragEnd = { start = null }
+                )
+            }
+
+        // Unclipped overlay: four distinct corner handles plus the remove button.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
+                .size(widget.widthDp.dp, widget.heightDp.dp)
+        ) {
+            Box(cornerHandle(1, Alignment.TopStart))
+            Box(cornerHandle(2, Alignment.TopEnd))
+            Box(cornerHandle(3, Alignment.BottomStart))
+            Box(cornerHandle(4, Alignment.BottomEnd))
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .offset {
+                        IntOffset(-(with(density) { handleSize.roundToPx() }) - 4, 0)
+                    }
                     .size(handleSize)
                     .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
                     .pointerInput(widget.id) {
