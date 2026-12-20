@@ -1,4 +1,4 @@
-package com.oled.widgetmask
+﻿package com.oled.widgetmask
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
@@ -78,7 +78,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -731,58 +733,66 @@ private fun WidgetPreview(
                 )
             }
         } else {
-            // Render at the provider's native size so text/icons keep their real proportions,
-            // then fit the whole widget into the preview with one uniform scale. Crop never
-            // changes this scale - it is only drawn as a thin outline when requested.
-            val nativeW = info.minWidth.coerceIn(80, 800)
-            val nativeH = info.minHeight.coerceIn(40, 600)
-            val fit = minOf(maxWidth.value / nativeW, maxHeight.value / nativeH, 1.5f)
+            // Render at the widget's configured size so the preview matches the mask,
+            // then uniformly fit the whole widget into the preview box. Crop is shown
+            // only as an outline (it never resizes/zooms the preview content).
+            val nativeW = widget.widthDp.coerceIn(80, 1200)
+            val nativeH = widget.heightDp.coerceIn(60, 1200)
+            val fit = minOf(maxWidth.value / nativeW, maxHeight.value / nativeH)
                 .coerceAtLeast(0.05f)
-            val viewW = (nativeW * fit).dp
-            val viewH = (nativeH * fit).dp
+            val viewWdp = nativeW * fit
+            val viewHdp = nativeH * fit
             val hostView = remember(widget.appWidgetId, nativeW, nativeH) {
                 hostManager.createHostView(info, widget.appWidgetId, nativeW, nativeH)
             }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                AndroidView(
-                    factory = { _ ->
-                        (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
-                        hostView.apply {
-                            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                            isClickable = false
-                            isLongClickable = false
-                            isFocusable = false
-                            isFocusableInTouchMode = false
-                        }
-                    },
-                    update = { view ->
-                        // Keep this preview live even if a dialog created a newer host view.
-                        hostManager.updateSize(view, nativeW, nativeH)
-                        hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
-                        view.isClickable = false
-                        view.isLongClickable = false
-                        view.isFocusable = false
-                        view.isFocusableInTouchMode = false
-                    },
-                    modifier = Modifier.size(viewW, viewH)
-                )
-                if (showCropOutline && (widget.cropX > 0f || widget.cropY > 0f ||
-                        widget.cropWidth < 1f || widget.cropHeight < 1f)
+                Box(
+                    modifier = Modifier
+                        .size(viewWdp.dp, viewHdp.dp)
+                        .clipToBounds()
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    (widget.cropX.coerceIn(0f, 1f) * viewW.value).dp.roundToPx(),
-                                    (widget.cropY.coerceIn(0f, 1f) * viewH.value).dp.roundToPx()
-                                )
+                    AndroidView(
+                        factory = { _ ->
+                            (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
+                            hostView.apply {
+                                importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                isClickable = false
+                                isLongClickable = false
+                                isFocusable = false
+                                isFocusableInTouchMode = false
                             }
-                            .size(
-                                (widget.cropWidth.coerceIn(0.05f, 1f) * viewW.value).dp,
-                                (widget.cropHeight.coerceIn(0.05f, 1f) * viewH.value).dp
-                            )
-                            .border(1.dp, OledPalette.Cyan)
+                        },
+                        update = { view ->
+                            hostManager.updateSize(view, nativeW, nativeH)
+                            hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
+                            view.isClickable = false
+                            view.isLongClickable = false
+                            view.isFocusable = false
+                            view.isFocusableInTouchMode = false
+                        },
+                        modifier = Modifier
+                            .size(nativeW.dp, nativeH.dp)
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                scaleX = fit
+                                scaleY = fit
+                            }
                     )
+                    if (showCropOutline && (widget.cropX > 0f || widget.cropY > 0f ||
+                            widget.cropWidth < 1f || widget.cropHeight < 1f)
+                    ) {
+                        val cropLeft = (widget.cropX.coerceIn(0f, 1f) * viewWdp).dp
+                        val cropTop = (widget.cropY.coerceIn(0f, 1f) * viewHdp).dp
+                        Box(
+                            modifier = Modifier
+                                .offset(cropLeft, cropTop)
+                                .size(
+                                    (widget.cropWidth.coerceIn(0.05f, 1f) * viewWdp).dp,
+                                    (widget.cropHeight.coerceIn(0.05f, 1f) * viewHdp).dp
+                                )
+                                .border(1.dp, OledPalette.Cyan)
+                        )
+                    }
                 }
             }
         }
@@ -1083,13 +1093,29 @@ private fun WidgetSettingsDialog(
 
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val tabs = listOf("LAYOUT", "CROP", "STYLE")
+                    val tabs = listOf("Layout", "Crop", "Style")
                     tabs.forEachIndexed { index, label ->
                         val modifier = Modifier.weight(1f)
+                        val text = @Composable {
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                         if (tab == index) {
-                            Button(onClick = { tab = index }, modifier = modifier) { Text(label) }
+                            Button(
+                                onClick = { tab = index },
+                                modifier = modifier,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                            ) { text() }
                         } else {
-                            OutlinedButton(onClick = { tab = index }, modifier = modifier) { Text(label) }
+                            OutlinedButton(
+                                onClick = { tab = index },
+                                modifier = modifier,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                            ) { text() }
                         }
                     }
                 }
@@ -1284,15 +1310,30 @@ private fun WidgetSettingsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                onApply(
-                    widthDp.roundToInt().coerceIn(120, 720),
-                    heightDp.roundToInt().coerceIn(80, 720),
-                    offsetX, offsetY, cropX, cropY, cropW, cropH, bgMode, whiteText, scaleContent
-                )
-            }) { Text("APPLY") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = {
+                    widthDp = 240f
+                    heightDp = 120f
+                    offsetX = 0f
+                    offsetY = 0f
+                    cropX = 0f
+                    cropY = 0f
+                    cropW = 1f
+                    cropH = 1f
+                    bgMode = 0
+                    whiteText = false
+                    scaleContent = true
+                }) { Text("Default") }
+                TextButton(onClick = {
+                    onApply(
+                        widthDp.roundToInt().coerceIn(120, 720),
+                        heightDp.roundToInt().coerceIn(80, 720),
+                        offsetX, offsetY, cropX, cropY, cropW, cropH, bgMode, whiteText, scaleContent
+                    )
+                }) { Text("Apply") }
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("CANCEL") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
@@ -1324,8 +1365,8 @@ private fun WidgetCropStylingDialog(
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
 
     // Fit the whole widget in the editor so large widgets are never cut off.
-    val previewMaxW = 248.dp
-    val previewMaxH = 152.dp
+    val previewMaxW = 260.dp
+    val previewMaxH = 180.dp
     val widgetAspect = (widget.widthDp.toFloat() / widget.heightDp.coerceAtLeast(1))
         .coerceIn(0.35f, 4f)
     val displayWdp = minOf(previewMaxW, previewMaxH * widgetAspect)
@@ -1334,8 +1375,11 @@ private fun WidgetCropStylingDialog(
     val displayHpx = with(density) { displayHdp.toPx() }
     val handleHitPx = with(density) { 30.dp.toPx() }
 
-    val hostW = displayWdp.value.roundToInt().coerceAtLeast(40)
-    val hostH = displayHdp.value.roundToInt().coerceAtLeast(32)
+    // Render at the widget's configured size and scale down uniformly so the
+    // whole widget is visible and text keeps the same proportions as on the mask.
+    val hostW = widget.widthDp.coerceIn(80, 1200)
+    val hostH = widget.heightDp.coerceIn(60, 1200)
+    val fitScale = minOf(displayWdp.value / hostW, displayHdp.value / hostH).coerceAtLeast(0.05f)
     val hostView = remember(widget.appWidgetId, info, hostW, hostH) {
         info?.let { hostManager.createHostView(it, widget.appWidgetId, hostW, hostH) }
     }
@@ -1468,7 +1512,13 @@ private fun WidgetCropStylingDialog(
                                         hostManager.updateSize(view, hostW, hostH)
                                         hostManager.applyWidgetStyle(view, bgMode, whiteText)
                                     },
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .size(hostW.dp, hostH.dp)
+                                        .graphicsLayer {
+                                            transformOrigin = TransformOrigin(0f, 0f)
+                                            scaleX = fitScale
+                                            scaleY = fitScale
+                                        }
                                 )
 
                                 // Dim everything outside the crop rectangle.

@@ -13,9 +13,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -493,20 +495,37 @@ private fun BoxScope.MaskWidgetItem(
             Box(cornerHandle(2, Alignment.TopEnd))
             Box(cornerHandle(3, Alignment.BottomStart))
             Box(cornerHandle(4, Alignment.BottomEnd))
-            Box(
+            // Small action icons on the resize frame (beside the delete X).
+            // They are positioned outside the widget box so they don't cover content.
+            val actionTop = if (yDp.dp >= 40.dp) (-36).dp else widget.heightDp.dp + 6.dp
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset {
-                        IntOffset(-(with(density) { handleSize.roundToPx() }) - 4, 0)
-                    }
-                    .size(handleSize)
-                    .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
-                    .pointerInput(widget.id) {
-                        detectTapGestures(onTap = { onRemove() })
-                    },
-                contentAlignment = Alignment.Center
+                    .offset { IntOffset(0, actionTop.roundToPx()) },
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "X", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                Box(
+                    modifier = Modifier
+                        .size(handleSize)
+                        .background(Color(0xCC101018), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Resize indicator (two arrows). No action yet; makes the mode obvious.
+                    Text(text = "↔", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(handleSize)
+                        .background(Color(0xFFE53935), RoundedCornerShape(6.dp))
+                        .pointerInput(widget.id) {
+                            detectTapGestures(onTap = { onRemove() })
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = "✕", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }
