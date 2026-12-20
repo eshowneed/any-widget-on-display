@@ -1424,8 +1424,8 @@ private fun WidgetCropStylingDialog(
                                             IntOffset(leftPx.roundToInt(), topPx.roundToInt())
                                         }
                                         .size(
-                                            (cropW * displayW.value).dp,
-                                            (cropH * displayH.value).dp
+                                            (cropW * displayWpx).roundToInt().toDp(density),
+                                            (cropH * displayHpx).roundToInt().toDp(density)
                                         )
                                         .border(2.dp, OledPalette.Cyan)
                                 ) {
