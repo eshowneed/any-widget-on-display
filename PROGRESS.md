@@ -1,4 +1,4 @@
-# PROGRESS
+﻿# PROGRESS
 
 ## Work in progress (2026-12-18) — picker / mask X / crop / widget styling
 - User request: organize widget picker, add X on long-pressed widget in mask to remove, support cropping a widget to an exact visible region, add best-effort force-transparent background and force-white text.
@@ -171,4 +171,5 @@
 - Nav-bar fix implemented locally in `MaskActivity.kt`: `hideSystemBars()` in onCreate/onStart/onWindowFocusChanged using `WindowInsetsControllerCompat.hide(systemBars)` + `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`. System bottom buttons are hidden in fullscreen; swipe from screen edge shows them temporarily, then they auto-hide.
 - Reliable GitHub web-editor push sequence found: navigate to `/edit/main/<path>`, focus `.cm-content`, `browser.press Control+A` (sets CodeMirror internal selection), then dispatch `ClipboardEvent('paste')` with full content. SetupScreen.kt already re-pushed this way and verified equal (78213 chars). Remaining: MaskActivity.kt, MaskPrefs.kt, WidgetHostManager.kt, build.gradle.kts, PROGRESS.md.
 - CI runs #133-#137 FAILED at `:app:compileDebugKotlin`: `WidgetHostManager.refreshHostView()` called non-existent `AppWidgetManager.getAppWidgetViews()`. Fix: removed the method and both call sites (SetupScreen.kt, MaskActivity.kt). Preview fix comes from native-size fitting in `WidgetPreview`, not from forced refresh.
-- Immediate next: (1) push the 3 corrected code files + updated PROGRESS.md, (2) confirm CI green + signing, (3) download APK, report exact path + SHA256.
+- Reliable push method found: GitHub **Upload files** page (`/upload/main/<dir>`) + `browser.files.drop` + commit summary. The web editor's CodeMirror paste creates EMPTY commits ("0 file changed") because it changes only the DOM, not the editor model. Upload flow verified: `WidgetHostManager.kt` now remote == local (7197 chars, no `getAppWidgetViews`).
+- Immediate next: (1) upload corrected `MaskActivity.kt` + `PROGRESS.md`, (2) confirm CI green + signing, (3) download APK, report exact path + SHA256.
