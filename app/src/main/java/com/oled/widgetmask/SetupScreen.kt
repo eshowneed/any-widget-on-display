@@ -38,6 +38,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,6 +49,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,7 +68,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -93,6 +101,8 @@ fun SetupScreen(
     var pendingAppWidgetInfo by remember { mutableStateOf<AppWidgetProviderInfo?>(null) }
     var showPicker by remember { mutableStateOf(false) }
     var showCropDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var pendingRemoveId by remember { mutableStateOf<Long?>(null) }
     var providers by remember { mutableStateOf<List<AppWidgetProviderInfo>>(emptyList()) }
     var selectedWidgetId by remember { mutableStateOf<Long?>(null) }
 
@@ -242,6 +252,7 @@ fun SetupScreen(
     val p = prefs
     val widgets = p?.widgets.orEmpty()
     val selected = widgets.firstOrNull { it.id == selectedWidgetId } ?: widgets.lastOrNull()
+    val pendingRemove = widgets.firstOrNull { it.id == pendingRemoveId }
 
     val listState = rememberLazyListState()
     var restoredSetupScroll by remember { mutableStateOf(false) }
@@ -292,6 +303,61 @@ fun SetupScreen(
                     }
                 }
                 showCropDialog = false
+            }
+        )
+    }
+
+    if (showSettingsDialog && selected != null) {
+        WidgetSettingsDialog(
+            widget = selected,
+            hostManager = hostManager,
+            onDismiss = { showSettingsDialog = false },
+            onOpenCrop = {
+                showSettingsDialog = false
+                showCropDialog = true
+            },
+            onApply = { wDp, hDp, xDp, yDp, cx, cy, cw, ch, bgMode, whiteText ->
+                scope.launch {
+                    MaskPrefsRepo.updateWidget(context, selected.id) {
+                        it.copy(
+                            widthDp = wDp.coerceIn(120, 720),
+                            heightDp = hDp.coerceIn(80, 720),
+                            offsetXDp = xDp,
+                            offsetYDp = yDp,
+                            cropX = cx,
+                            cropY = cy,
+                            cropWidth = cw,
+                            cropHeight = ch,
+                            backgroundMode = bgMode,
+                            forceWhiteText = whiteText
+                        )
+                    }
+                }
+                showSettingsDialog = false
+            }
+        )
+    }
+
+    if (pendingRemove != null) {
+        val removeLabel = hostManager.getInfo(pendingRemove.appWidgetId)?.let { providerLabel(context, it) }
+            ?: "Widget #${pendingRemove.appWidgetId}"
+        AlertDialog(
+            onDismissRequest = { pendingRemoveId = null },
+            title = { Text("Remove widget?") },
+            text = { Text("Remove \"$removeLabel\" from the mask? This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = pendingRemove ?: return@TextButton
+                    pendingRemoveId = null
+                    scope.launch {
+                        MaskPrefsRepo.removeWidget(context, target.id)
+                        hostManager.deleteId(target.appWidgetId)
+                        if (selectedWidgetId == target.id) selectedWidgetId = null
+                    }
+                }) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveId = null }) { Text("Cancel") }
             }
         )
     }
@@ -369,7 +435,7 @@ fun SetupScreen(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Tap a widget to adjust it. The list remembers its scroll position.",
+                text = "Tap a widget to select it. Use the eye to hide/show on display, settings to edit, and trash to remove. The list remembers its scroll position.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -390,13 +456,15 @@ fun SetupScreen(
                         label = info?.let { providerLabel(context, it) } ?: "Widget #${item.appWidgetId}",
                         selected = item.id == selected?.id,
                         onSelect = { selectedWidgetId = item.id },
-                        onRemove = {
-                            scope.launch {
-                                val id = item.appWidgetId
-                                MaskPrefsRepo.removeWidget(context, item.id)
-                                hostManager.deleteId(id)
-                            }
-                        }
+                        onToggleVisible = {
+                            val id = item.id
+                            scope.launch { MaskPrefsRepo.updateWidget(context, id) { it.copy(visible = !it.visible) } }
+                        },
+                        onOpenSettings = {
+                            selectedWidgetId = item.id
+                            showSettingsDialog = true
+                        },
+                        onRemove = { pendingRemoveId = item.id }
                     )
                 }
 
@@ -410,64 +478,30 @@ fun SetupScreen(
                     if (selected == null) {
                         Text("No widget selected. Add a widget to configure it.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        Text("Width: ${selected.widthDp} dp")
-                        Slider(
-                            value = selected.widthDp.toFloat(),
-                            onValueChange = { v ->
-                                val id = selected.id
-                                scope.launch { MaskPrefsRepo.updateWidget(context, id) { it.copy(widthDp = v.roundToInt()) } }
-                            },
-                            valueRange = 120f..720f
-                        )
-                        Text("Height: ${selected.heightDp} dp")
-                        Slider(
-                            value = selected.heightDp.toFloat(),
-                            onValueChange = { v ->
-                                val id = selected.id
-                                scope.launch { MaskPrefsRepo.updateWidget(context, id) { it.copy(heightDp = v.roundToInt()) } }
-                            },
-                            valueRange = 80f..720f
-                        )
-
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedButton(onClick = {
-                                val id = selected.id
-                                scope.launch { MaskPrefsRepo.updateWidget(context, id) { it.copy(offsetXDp = it.offsetXDp - 10f) } }
-                            }) { Text("Left") }
-                            OutlinedButton(onClick = {
-                                val id = selected.id
-                                scope.launch { MaskPrefsRepo.updateWidget(context, id) { it.copy(offsetXDp = it.offsetXDp + 10f) } }
-                            }) { Text("Right") }
-                            OutlinedButton(onClick = {
-                                val id = selected.id
-                                scope.launch { MaskPrefsRepo.updateWidget(context, id) { it.copy(offsetYDp = it.offsetYDp - 10f) } }
-                            }) { Text("Up") }
-                            OutlinedButton(onClick = {
-                                val id = selected.id
-                                scope.launch { MaskPrefsRepo.updateWidget(context, id) { it.copy(offsetYDp = it.offsetYDp + 10f) } }
-                            }) { Text("Down") }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedButton(onClick = {
-                            val id = selected.id
-                            scope.launch { MaskPrefsRepo.updateWidget(context, id) { it.copy(offsetXDp = 0f, offsetYDp = 0f) } }
-                        }) { Text("Reset offset") }
-
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(onClick = { showCropDialog = true }) { Text("Crop & styling…") }
+                        val selectedLabel = hostManager.getInfo(selected.appWidgetId)?.let { providerLabel(context, it) }
+                            ?: "Widget #${selected.appWidgetId}"
+                        Text(selectedLabel, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Visible region: ${(selected.cropWidth * 100).roundToInt()}% x ${(selected.cropHeight * 100).roundToInt()}% " +
-                                "at ${(selected.cropX * 100).roundToInt()}%, ${(selected.cropY * 100).roundToInt()}%. " +
-                                "Background: ${backgroundModeLabel(selected.backgroundMode)}.",
-                            style = MaterialTheme.typography.bodySmall
+                            text = (if (selected.visible) "Visible on display" else "Hidden from display") +
+                                " · ${selected.widthDp}x${selected.heightDp}dp · offset ${selected.offsetXDp.roundToInt()}, ${selected.offsetYDp.roundToInt()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Crop ${(selected.cropWidth * 100).roundToInt()}% x ${(selected.cropHeight * 100).roundToInt()}% " +
+                                "at ${(selected.cropX * 100).roundToInt()}%, ${(selected.cropY * 100).roundToInt()}%. " +
+                                "Background: ${backgroundModeLabel(selected.backgroundMode)}${if (selected.forceWhiteText) ", white text" else ""}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { showSettingsDialog = true }) { Text("Settings") }
+                            OutlinedButton(onClick = { showCropDialog = true }) { Text("Crop & styling") }
+                        }
                     }
-
-                    Spacer(Modifier.height(16.dp))
-                    Divider()
-                    Spacer(Modifier.height(16.dp))
-
                     Text("OLED protection", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     Row(
@@ -489,7 +523,7 @@ fun SetupScreen(
 
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "Tip: In mask, long-press empty space or a widget to edit. Drag a selected widget to move it, drag the blue corner handle to resize, and tap the red X to remove it. Tap empty space to lock; double-tap empty space to exit. Use Crop & styling here to pick the exact visible part of a widget and choose black / transparent / white-text styling.",
+                        "Tip: In mask, long-press empty space or a widget to edit. Drag to move, drag the blue corner handle to resize, tap the red X to remove. Tap empty space to lock; double-tap to exit. In setup, use the eye/settings/trash icons per widget; Settings holds size/offset and crop/styling.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(24.dp))
@@ -506,6 +540,8 @@ private fun WidgetRow(
     label: String,
     selected: Boolean,
     onSelect: () -> Unit,
+    onToggleVisible: () -> Unit,
+    onOpenSettings: () -> Unit,
     onRemove: () -> Unit
 ) {
     Card(
@@ -517,17 +553,30 @@ private fun WidgetRow(
         )
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
                 Text("${index + 1}. $label", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "id=${widget.appWidgetId}  ${widget.widthDp}x${widget.heightDp}dp  x=${widget.offsetXDp.roundToInt()} y=${widget.offsetYDp.roundToInt()}",
-                    style = MaterialTheme.typography.bodySmall
+                    (if (widget.visible) "Visible" else "Hidden") +
+                        " · ${widget.widthDp}x${widget.heightDp}dp · x=${widget.offsetXDp.roundToInt()} y=${widget.offsetYDp.roundToInt()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            TextButton(onClick = onRemove) { Text("Remove") }
+            IconButton(onClick = onToggleVisible) {
+                Icon(
+                    imageVector = if (widget.visible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                    contentDescription = if (widget.visible) "Hide on display" else "Show on display"
+                )
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = "Widget settings")
+            }
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Filled.Delete, contentDescription = "Remove widget")
+            }
         }
     }
 }
@@ -685,6 +734,121 @@ private fun WidgetProviderRow(
 }
 
 @Composable
+private fun WidgetSettingsDialog(
+    widget: MaskWidget,
+    hostManager: WidgetHostManager,
+    onDismiss: () -> Unit,
+    onOpenCrop: () -> Unit,
+    onApply: (
+        widthDp: Int,
+        heightDp: Int,
+        offsetXDp: Float,
+        offsetYDp: Float,
+        cropX: Float,
+        cropY: Float,
+        cropWidth: Float,
+        cropHeight: Float,
+        backgroundMode: Int,
+        whiteText: Boolean
+    ) -> Unit
+) {
+    val minCrop = 0.1f
+    var widthDp by remember(widget.id) { mutableStateOf(widget.widthDp.toFloat()) }
+    var heightDp by remember(widget.id) { mutableStateOf(widget.heightDp.toFloat()) }
+    var offsetX by remember(widget.id) { mutableStateOf(widget.offsetXDp) }
+    var offsetY by remember(widget.id) { mutableStateOf(widget.offsetYDp) }
+    var cropX by remember(widget.id) { mutableStateOf(widget.cropX.coerceIn(0f, 1f - minCrop)) }
+    var cropY by remember(widget.id) { mutableStateOf(widget.cropY.coerceIn(0f, 1f - minCrop)) }
+    var cropW by remember(widget.id) { mutableStateOf(widget.cropWidth.coerceIn(minCrop, 1f - cropX)) }
+    var cropH by remember(widget.id) { mutableStateOf(widget.cropHeight.coerceIn(minCrop, 1f - cropY)) }
+    var bgMode by remember(widget.id) { mutableStateOf(widget.backgroundMode.coerceIn(0, 2)) }
+    var whiteText by remember(widget.id) { mutableStateOf(widget.forceWhiteText) }
+
+    val previewWidget = widget.copy(
+        widthDp = widthDp.roundToInt(),
+        heightDp = heightDp.roundToInt(),
+        cropX = cropX, cropY = cropY, cropWidth = cropW, cropHeight = cropH,
+        backgroundMode = bgMode, forceWhiteText = whiteText
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Widget settings") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
+                if (info != null) {
+                    val hostView = remember(widget.appWidgetId) {
+                        hostManager.createHostView(info, widget.appWidgetId, previewWidget.widthDp, previewWidget.heightDp)
+                    }
+                    val pw = 220.dp
+                    val ph = (220f * previewWidget.heightDp / previewWidget.widthDp).coerceIn(90f, 180f).dp
+                    Text("Preview", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    Box(modifier = Modifier.size(pw, ph).clipToBounds().background(Color.Black).border(1.dp, MaterialTheme.colorScheme.outline)) {
+                        AndroidView(
+                            factory = {
+                                (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
+                                hostView.apply {
+                                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                    isClickable = false; isLongClickable = false
+                                    isFocusable = false; isFocusableInTouchMode = false
+                                }
+                            },
+                            update = { v ->
+                                hostManager.updateSize(v, previewWidget.widthDp, previewWidget.heightDp)
+                                hostManager.applyWidgetStyle(v, bgMode, whiteText)
+                            },
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                                val sx = 1f / cropW; val sy = 1f / cropH
+                                scaleX = sx; scaleY = sy
+                                translationX = -cropX * size.width * sx
+                                translationY = -cropY * size.height * sy
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                Text("Width: ${widthDp.roundToInt()} dp", style = MaterialTheme.typography.bodySmall)
+                Slider(value = widthDp, onValueChange = { widthDp = it }, valueRange = 120f..720f)
+                Text("Height: ${heightDp.roundToInt()} dp", style = MaterialTheme.typography.bodySmall)
+                Slider(value = heightDp, onValueChange = { heightDp = it }, valueRange = 80f..720f)
+
+                Text("Position offset", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { offsetX -= 10f }, modifier = Modifier.weight(1f)) { Text("Left") }
+                    OutlinedButton(onClick = { offsetX += 10f }, modifier = Modifier.weight(1f)) { Text("Right") }
+                    OutlinedButton(onClick = { offsetY -= 10f }, modifier = Modifier.weight(1f)) { Text("Up") }
+                    OutlinedButton(onClick = { offsetY += 10f }, modifier = Modifier.weight(1f)) { Text("Down") }
+                }
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(onClick = { offsetX = 0f; offsetY = 0f }) { Text("Reset offset") }
+
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Crop & styling", style = MaterialTheme.typography.titleSmall)
+                    OutlinedButton(onClick = onOpenCrop) { Text("Open editor") }
+                }
+                Text(
+                    "Visible: ${(cropW * 100).roundToInt()}% x ${(cropH * 100).roundToInt()}% at ${(cropX * 100).roundToInt()}%, ${(cropY * 100).roundToInt()}%. " +
+                        "Background: ${backgroundModeLabel(bgMode)}${if (whiteText) ", white text" else ""}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onApply(widthDp.roundToInt(), heightDp.roundToInt(), offsetX, offsetY, cropX, cropY, cropW, cropH, bgMode, whiteText)
+            }) { Text("Apply") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
 private fun WidgetCropStylingDialog(
     widget: MaskWidget,
     hostManager: WidgetHostManager,
@@ -786,18 +950,59 @@ private fun WidgetCropStylingDialog(
                                     }
                                 }
                         ) {
+                            val handle = Modifier.size(24.dp).background(Color(0xFF4A90E2))
+                            // Top-left: moves origin, adjusts size inversely.
                             Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(24.dp)
-                                    .background(Color(0xFF4A90E2))
-                                    .pointerInput(widget.id) {
-                                        detectDragGestures { change, drag ->
-                                            change.consume()
-                                            cropW = (cropW + drag.x / previewWpx).coerceIn(minCrop, 1f - cropX)
-                                            cropH = (cropH + drag.y / previewHpx).coerceIn(minCrop, 1f - cropY)
-                                        }
+                                modifier = handle.align(Alignment.TopStart).pointerInput(widget.id) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        val dx = drag.x / previewWpx
+                                        val dy = drag.y / previewHpx
+                                        val newX = (cropX + dx).coerceIn(0f, cropX + cropW - minCrop)
+                                        val newY = (cropY + dy).coerceIn(0f, cropY + cropH - minCrop)
+                                        cropW = (cropW + (cropX - newX)).coerceIn(minCrop, 1f - newX)
+                                        cropH = (cropH + (cropY - newY)).coerceIn(minCrop, 1f - newY)
+                                        cropX = newX; cropY = newY
                                     }
+                                }
+                            )
+                            // Top-right
+                            Box(
+                                modifier = handle.align(Alignment.TopEnd).pointerInput(widget.id) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        val dx = drag.x / previewWpx
+                                        val dy = drag.y / previewHpx
+                                        val newY = (cropY + dy).coerceIn(0f, cropY + cropH - minCrop)
+                                        cropW = (cropW + dx).coerceIn(minCrop, 1f - cropX)
+                                        cropH = (cropH + (cropY - newY)).coerceIn(minCrop, 1f - newY)
+                                        cropY = newY
+                                    }
+                                }
+                            )
+                            // Bottom-left
+                            Box(
+                                modifier = handle.align(Alignment.BottomStart).pointerInput(widget.id) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        val dx = drag.x / previewWpx
+                                        val dy = drag.y / previewHpx
+                                        val newX = (cropX + dx).coerceIn(0f, cropX + cropW - minCrop)
+                                        cropW = (cropW + (cropX - newX)).coerceIn(minCrop, 1f - newX)
+                                        cropH = (cropH + dy).coerceIn(minCrop, 1f - cropY)
+                                        cropX = newX
+                                    }
+                                }
+                            )
+                            // Bottom-right
+                            Box(
+                                modifier = handle.align(Alignment.BottomEnd).pointerInput(widget.id) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        cropW = (cropW + drag.x / previewWpx).coerceIn(minCrop, 1f - cropX)
+                                        cropH = (cropH + drag.y / previewHpx).coerceIn(minCrop, 1f - cropY)
+                                    }
+                                }
                             )
                         }
                     }

@@ -2,6 +2,7 @@ package com.oled.widgetmask
 
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -66,6 +67,8 @@ class MaskActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep the display awake while the mask is open (glanceable/prayer-time use case).
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hostManager = WidgetHostManager(this)
 
         setContent {
@@ -119,12 +122,13 @@ private fun MaskScreen(
     BackHandler { onExit() }
 
     val widgets = p?.widgets.orEmpty()
+    val visibleWidgets = remember(widgets) { widgets.filter { it.visible } }
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var editMode by remember { mutableStateOf(false) }
 
-    LaunchedEffect(widgets.map { it.id }) {
-        if (selectedId != null && widgets.none { it.id == selectedId }) selectedId = null
-        if (widgets.isEmpty()) editMode = false
+    LaunchedEffect(widgets.map { it.id to it.visible }) {
+        if (selectedId != null && widgets.none { it.id == selectedId && it.visible }) selectedId = null
+        if (visibleWidgets.isEmpty()) editMode = false
     }
 
     val burnShift = (p?.burnInShiftDp ?: 6)
@@ -170,7 +174,7 @@ private fun MaskScreen(
             .background(Color.Black)
     ) {
         val viewportHeightDp = maxHeight
-        val contentBottomDp = widgets.maxOfOrNull { w -> w.offsetYDp + w.heightDp + 260f } ?: 0f
+        val contentBottomDp = visibleWidgets.maxOfOrNull { w -> w.offsetYDp + w.heightDp + 260f } ?: 0f
         val canvasHeight = maxOf(viewportHeightDp, contentBottomDp.dp, (viewportHeightDp.value + 200f).dp)
 
         Box(
@@ -206,7 +210,7 @@ private fun MaskScreen(
                         }
                 )
 
-                widgets.forEach { widget ->
+                visibleWidgets.forEach { widget ->
                     key(widget.id, widget.appWidgetId) {
                         MaskWidgetItem(
                             hostManager = hostManager,
