@@ -103,3 +103,26 @@
 1. تنزيل APK من run #70 (versionCode 6 / `1.3.1-scroll-fix`) وتثبيته على الجهاز.
 2. اختبار جهاز فعلي: استعادة موضع التمرير بعد الخروج/الدخول، سكرول وضع العرض، عدم فتح تطبيقات الويدجت عند النقر، Edit/drag/resize، Done/خروج، ثبات المواضع.
 3. تسجيل ملاحظات المستخدم؛ إصدار إصلاح جراحي إضافي فقط عند الحاجة.
+
+### New user notes (2026-12-20, added to backlog + active fix)
+- User says the scaling/crop frame still looks like it has only one square handle: must be 4 distinct corner handles, one per corner.
+- ADD FOR LATER (user repeated): RTL system language breaks crop/scale direction; widget preview only shows small widgets, big widgets must fit fully; preview must be pinned above settings while settings scroll; add Arabic language for Arabic users.
+- Active design pass continues: fixing 4 corner handles + LTR crop logic + scaled preview for big widgets + sticky preview + Arabic resources/localized strings.
+
+### Design pass update (2026-12-20, before push)
+- Rebuilt main setup page as futuristic control deck with live WidgetPreview on every widget card, status chips, and selected-module highlight.
+- WidgetSettingsDialog now has persistent LIVE PREVIEW pinned at top + LAYOUT / CROP / STYLE tabs below it (settings scroll under preview).
+- Crop editor rewritten: whole widget fitted into preview (large widgets no longer clipped), single LTR gesture detector, 4 cyan 26dp corner handles on all four corners with white borders/shadow, dimmed outside crop, RTL-safe direction.
+- Local previews now size the host view to the preview container so big widgets render fully instead of being clipped by minimumWidth.
+- Bumped versionCode 13 / versionName 1.9-redesign.
+- Pending: push to GitHub main, trigger CI, confirm green, download APK, report exact local path + SHA256, update device-verified status.
+
+### User repeat + new backlog item (2026-12-20)
+- User repeated: scaling frame showed only one square handle; want 4 (one per corner). Fixed in local crop editor rewrite (26dp cyan handles with white borders on all 4 corners, single LTR gesture detector).
+- User repeated ADD FOR LATER: RTL direction bug in crop/scale; big widgets not shown fully in preview; preview must be pinned on top layer with settings scrolling below; Arabic language.
+- NEW ADD FOR LATER (user 2026-12-20): widgets must synchronize every minute (auto-refresh / RemoteViews update on a 1-minute cadence).
+- Current push state: commit 0e28c7d pushed SetupScreen.kt; still pushing Theme.kt, app/build.gradle.kts, PROGRESS.md.
+
+### Scaling vs cropping clarification + fix (2026-12-20)
+- User asked difference: mask resize handle changes outer widthDp/heightDp; crop editor changes the visible window inside (cropX/Y/W/H).
+- User noted resizing did not scale widget text. Fixed in MaskActivity: host view now renders at provider native min size, and the resize handle applies a visual scale transform so text/icons grow/shrink with the frame. Crop zoom/pan is combined with that scale. Pending CI + device check.
