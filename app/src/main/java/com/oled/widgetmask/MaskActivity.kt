@@ -6,6 +6,9 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -71,6 +74,7 @@ class MaskActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Keep the display awake while the mask is open (glanceable/prayer-time use case).
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hideSystemBars()
         hostManager = WidgetHostManager(this)
 
         setContent {
@@ -87,12 +91,28 @@ class MaskActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        hideSystemBars()
         hostManager.startListening()
     }
 
     override fun onStop() {
         super.onStop()
         hostManager.stopListening()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Re-hide after transient bars were revealed by an edge swipe or a dialog.
+        if (hasFocus) hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            // A swipe from the bottom/top edge reveals the bars temporarily; they hide again.
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
     }
 }
 
