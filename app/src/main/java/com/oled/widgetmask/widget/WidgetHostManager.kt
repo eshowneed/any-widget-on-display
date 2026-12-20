@@ -77,19 +77,6 @@ class WidgetHostManager(private val context: Context) {
         return view
     }
 
-    /**
-     * Pull the latest RemoteViews into a specific host view.
-     *
-     * AppWidgetHost keeps only one view per appWidgetId in its callback map, so a preview that is
-     * not the most recently created view would otherwise go stale when a dialog creates another
-     * view for the same widget. Calling this from Compose `update` keeps every visible preview live.
-     */
-    fun refreshHostView(view: AppWidgetHostView, appWidgetId: Int) {
-        runCatching { appWidgetManager.getAppWidgetViews(appWidgetId) }
-            .getOrNull()
-            ?.let { view.updateAppWidget(it) }
-    }
-
     fun updateSize(view: AppWidgetHostView, widthDp: Int, heightDp: Int) {
         val options = Bundle().apply {
             putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, widthDp)
