@@ -1,4 +1,4 @@
-package com.oled.widgetmask.widget
+﻿package com.oled.widgetmask.widget
 
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
