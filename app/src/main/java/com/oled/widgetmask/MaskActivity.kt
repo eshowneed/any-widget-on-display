@@ -358,7 +358,6 @@ private fun BoxScope.MaskWidgetItem(
                 }
             },
             update = { view ->
-                hostManager.refreshHostView(view, widget.appWidgetId)
                 hostManager.updateSize(view, baseWidth, baseHeight)
                 hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
                 view.isClickable = false
