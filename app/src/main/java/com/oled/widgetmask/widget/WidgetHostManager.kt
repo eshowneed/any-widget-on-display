@@ -47,6 +47,20 @@ class WidgetHostManager(private val context: Context) {
 
     fun installedProviders(): List<AppWidgetProviderInfo> = appWidgetManager.installedProviders
 
+    /**
+     * Best-effort manual refresh. Some widgets update only on their own schedule
+     * or via provider-internal triggers; this nudges the provider with the standard
+     * ACTION_APPWIDGET_UPDATE broadcast for this specific widget id.
+     */
+    fun requestUpdate(appWidgetId: Int) {
+        val info = getInfo(appWidgetId) ?: return
+        val intent = android.content.Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
+            component = info.provider
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(appWidgetId))
+        }
+        runCatching { context.sendBroadcast(intent) }
+    }
+
     fun canBind(appWidgetId: Int, provider: android.content.ComponentName): Boolean {
         return appWidgetManager.bindAppWidgetIdIfAllowed(appWidgetId, provider)
     }
