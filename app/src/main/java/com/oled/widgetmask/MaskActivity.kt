@@ -1,8 +1,12 @@
 package com.oled.widgetmask
 
+import android.app.KeyguardManager
+import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -26,6 +30,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -84,7 +93,14 @@ class MaskActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
                     MaskScreen(
                         hostManager = hostManager,
-                        onExit = { finish() }
+                        onExit = { finish() },
+                        onExitAndLock = {
+                            val locked = requestLockScreen()
+                            if (!locked) {
+                                Toast.makeText(this, "Screen lock is not available on this device.", Toast.LENGTH_SHORT).show()
+                            }
+                            finish()
+                        }
                     )
                 }
             }
@@ -116,12 +132,36 @@ class MaskActivity : ComponentActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
     }
+
+    private fun requestLockScreen(): Boolean {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
+            ?: return false
+        val admin = android.content.ComponentName(this, LockAdminReceiver::class.java)
+        if (dpm.isAdminActive(admin)) {
+            runCatching { dpm.lockNow() }
+            return true
+        }
+        // Ask user to enable device admin once; if granted, next exit can lock.
+        runCatching {
+            startActivity(
+                android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                    putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                    putExtra(
+                        android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                        "Allow Any Widget on Display to lock the screen when you exit the mask."
+                    )
+                }
+            )
+        }
+        return false
+    }
 }
 
 @Composable
 private fun MaskScreen(
     hostManager: WidgetHostManager,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    onExitAndLock: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -143,7 +183,11 @@ private fun MaskScreen(
         }
     }
 
-    BackHandler { onExit() }
+    val exitMask: () -> Unit = {
+        if (p?.lockScreenOnMaskExit == true) onExitAndLock() else onExit()
+    }
+
+    BackHandler { exitMask() }
 
     val widgets = p?.widgets.orEmpty()
     val visibleWidgets = remember(widgets) { widgets.filter { it.visible } }
@@ -229,7 +273,7 @@ private fun MaskScreen(
                                 onLongPress = if (!editMode) {
                                     { editMode = true }
                                 } else null,
-                                onDoubleTap = { onExit() }
+                                onDoubleTap = { exitMask() }
                             )
                         }
                 )
@@ -277,6 +321,13 @@ private fun MaskScreen(
                                 },
                                 onRefresh = {
                                     hostManager.requestUpdate(widget.appWidgetId)
+                                },
+                                onToggleScaleContent = {
+                                    scope.launch {
+                                        MaskPrefsRepo.updateWidget(context, widget.id) {
+                                            it.copy(scaleContent = !it.scaleContent)
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -299,7 +350,8 @@ private fun BoxScope.MaskWidgetItem(
     onMove: (dxDp: Float, dyDp: Float) -> Unit,
     onResize: (xDp: Float, yDp: Float, widthDp: Int, heightDp: Int) -> Unit,
     onRemove: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onToggleScaleContent: () -> Unit
 ) {
     val density = LocalDensity.current
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
@@ -509,16 +561,49 @@ private fun BoxScope.MaskWidgetItem(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Scale type: frame only (keep native text/icon size).
                 Box(
                     modifier = Modifier
                         .size(handleSize)
-                        .background(Color(0xCC101018), RoundedCornerShape(6.dp))
-                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp)),
+                        .background(
+                            if (!widget.scaleContent) Color(0xFF4A90E2) else Color(0xCC101018),
+                            RoundedCornerShape(6.dp)
+                        )
+                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
+                        .pointerInput(widget.id, widget.scaleContent) {
+                            detectTapGestures(onTap = { if (widget.scaleContent) onToggleScaleContent() })
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    // Resize indicator (two arrows). Actual resize uses the corner handles.
-                    Text(text = "↔", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    Icon(
+                        imageVector = Icons.Filled.CropFree,
+                        contentDescription = "Frame only",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
+                // Scale type: scale content with frame.
+                Box(
+                    modifier = Modifier
+                        .size(handleSize)
+                        .background(
+                            if (widget.scaleContent) Color(0xFF4A90E2) else Color(0xCC101018),
+                            RoundedCornerShape(6.dp)
+                        )
+                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
+                        .pointerInput(widget.id, widget.scaleContent) {
+                            detectTapGestures(onTap = { if (!widget.scaleContent) onToggleScaleContent() })
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ZoomIn,
+                        contentDescription = "Scale content",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                // Manual refresh (best-effort; provider must handle ACTION_APPWIDGET_UPDATE).
                 Box(
                     modifier = Modifier
                         .size(handleSize)
@@ -529,8 +614,12 @@ private fun BoxScope.MaskWidgetItem(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    // Manual refresh for widgets whose provider doesn't auto-update every minute.
-                    Text(text = "↻", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Force reload",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -541,10 +630,9 @@ private fun BoxScope.MaskWidgetItem(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "✕", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    Text(text = "X", color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
     }
 }
-

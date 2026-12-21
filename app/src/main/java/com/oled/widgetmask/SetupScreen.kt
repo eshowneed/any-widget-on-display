@@ -585,9 +585,61 @@ fun SetupScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = OledPalette.Panel),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Lock screen on mask exit",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = "When you leave the mask (back or double-tap), lock the screen. Requires device admin permission once.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = OledPalette.TextDim
+                                )
+                            }
+                            Switch(
+                                checked = p?.lockScreenOnMaskExit ?: false,
+                                onCheckedChange = { checked ->
+                                    scope.launch { MaskPrefsRepo.setLockScreenOnMaskExit(context, checked) }
+                                    if (checked) {
+                                        val dpm = context.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
+                                        val admin = android.content.ComponentName(context, LockAdminReceiver::class.java)
+                                        if (dpm?.isAdminActive(admin) != true) {
+                                            runCatching {
+                                                context.startActivity(
+                                                    android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                                                        putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                                                        putExtra(
+                                                            android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                                            "Allow Any Widget on Display to lock the screen when you exit the mask."
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "Mask: long-press to edit, drag to move, blue handle to resize, red X to remove. Tap empty space to lock; double-tap to exit.",
+                        text = "Mask: long-press to edit, drag to move, 4 corner handles to resize, frame/scale icons to change resize mode, refresh icon to reload, red X to remove. Tap empty space to lock edit; double-tap to exit.",
                         style = MaterialTheme.typography.bodySmall,
                         color = OledPalette.TextDim
                     )
@@ -721,7 +773,8 @@ private fun WidgetPreview(
     widget: MaskWidget,
     hostManager: WidgetHostManager,
     modifier: Modifier = Modifier,
-    showCropOutline: Boolean = false
+    showCropOutline: Boolean = false,
+    applyCrop: Boolean = true
 ) {
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
     BoxWithConstraints(modifier = modifier.clipToBounds().background(Color.Black)) {
@@ -734,23 +787,35 @@ private fun WidgetPreview(
                 )
             }
         } else {
-            // Render at the widget's configured size so the preview matches the mask,
-            // then uniformly fit the whole widget into the preview box. Crop is shown
-            // only as an outline (it never resizes/zooms the preview content).
-            val nativeW = widget.widthDp.coerceIn(80, 1200)
-            val nativeH = widget.heightDp.coerceIn(60, 1200)
-            val fit = minOf(maxWidth.value / nativeW, maxHeight.value / nativeH)
-                .coerceAtLeast(0.05f)
-            val viewWdp = nativeW * fit
-            val viewHdp = nativeH * fit
-            val hostView = remember(widget.appWidgetId, nativeW, nativeH) {
-                hostManager.createHostView(info, widget.appWidgetId, nativeW, nativeH)
+            // Match MaskActivity rendering exactly:
+            // - host view is laid out at the provider's native min size
+            // - content scale follows widget.scaleContent (frame-only vs scale content)
+            // - crop is applied as zoom+translate into the widget frame
+            // - the whole frame is uniformly fit into the preview box
+            val baseW = info.minWidth.coerceAtLeast(120)
+            val baseH = info.minHeight.coerceAtLeast(80)
+            val frameW = widget.widthDp.coerceIn(80, 1200)
+            val frameH = widget.heightDp.coerceIn(60, 1200)
+            val fit = minOf(maxWidth.value / frameW, maxHeight.value / frameH).coerceAtLeast(0.05f)
+            val hostView = remember(widget.appWidgetId, baseW, baseH) {
+                hostManager.createHostView(info, widget.appWidgetId, baseW, baseH)
             }
+            val cropX = widget.cropX.coerceIn(0f, 1f)
+            val cropY = widget.cropY.coerceIn(0f, 1f)
+            val cropW = widget.cropWidth.coerceIn(0.05f, 1f)
+            val cropH = widget.cropHeight.coerceIn(0.05f, 1f)
+            val useCrop = applyCrop && (cropX > 0f || cropY > 0f || cropW < 1f || cropH < 1f)
+            val effCropW = if (useCrop) cropW else 1f
+            val effCropH = if (useCrop) cropH else 1f
+            val effCropX = if (useCrop) cropX else 0f
+            val effCropY = if (useCrop) cropY else 0f
+
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(viewWdp.dp, viewHdp.dp)
+                        .size((frameW * fit).dp, (frameH * fit).dp)
                         .clipToBounds()
+                        .background(Color.Black)
                 ) {
                     AndroidView(
                         factory = { _ ->
@@ -764,7 +829,7 @@ private fun WidgetPreview(
                             }
                         },
                         update = { view ->
-                            hostManager.updateSize(view, nativeW, nativeH)
+                            hostManager.updateSize(view, baseW, baseH)
                             hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
                             view.isClickable = false
                             view.isLongClickable = false
@@ -772,25 +837,30 @@ private fun WidgetPreview(
                             view.isFocusableInTouchMode = false
                         },
                         modifier = Modifier
-                            .size(nativeW.dp, nativeH.dp)
+                            .size(baseW.dp, baseH.dp)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(0f, 0f)
-                                scaleX = fit
-                                scaleY = fit
+                                val contentScaleX =
+                                    if (widget.scaleContent) frameW.toFloat() / baseW else 1f
+                                val contentScaleY =
+                                    if (widget.scaleContent) frameH.toFloat() / baseH else 1f
+                                val sx = (contentScaleX / effCropW) * fit
+                                val sy = (contentScaleY / effCropH) * fit
+                                scaleX = sx
+                                scaleY = sy
+                                translationX = -effCropX * size.width * sx
+                                translationY = -effCropY * size.height * sy
                             }
                     )
-                    if (showCropOutline && (widget.cropX > 0f || widget.cropY > 0f ||
-                            widget.cropWidth < 1f || widget.cropHeight < 1f)
-                    ) {
-                        val cropLeft = (widget.cropX.coerceIn(0f, 1f) * viewWdp).dp
-                        val cropTop = (widget.cropY.coerceIn(0f, 1f) * viewHdp).dp
+                    if (showCropOutline && !applyCrop && (cropX > 0f || cropY > 0f || cropW < 1f || cropH < 1f)) {
+                        val viewWdp = frameW * fit
+                        val viewHdp = frameH * fit
+                        val cropLeft = (cropX * viewWdp).dp
+                        val cropTop = (cropY * viewHdp).dp
                         Box(
                             modifier = Modifier
                                 .offset(cropLeft, cropTop)
-                                .size(
-                                    (widget.cropWidth.coerceIn(0.05f, 1f) * viewWdp).dp,
-                                    (widget.cropHeight.coerceIn(0.05f, 1f) * viewHdp).dp
-                                )
+                                .size((cropW * viewWdp).dp, (cropH * viewHdp).dp)
                                 .border(1.dp, OledPalette.Cyan)
                         )
                     }
@@ -1088,7 +1158,8 @@ private fun WidgetSettingsDialog(
                         widget = previewWidget,
                         hostManager = hostManager,
                         modifier = Modifier.fillMaxSize(),
-                        showCropOutline = true
+                        showCropOutline = true,
+                        applyCrop = tab != 1
                     )
                 }
 
@@ -1376,13 +1447,17 @@ private fun WidgetCropStylingDialog(
     val displayHpx = with(density) { displayHdp.toPx() }
     val handleHitPx = with(density) { 30.dp.toPx() }
 
-    // Render at the widget's configured size and scale down uniformly so the
-    // whole widget is visible and text keeps the same proportions as on the mask.
-    val hostW = widget.widthDp.coerceIn(80, 1200)
-    val hostH = widget.heightDp.coerceIn(60, 1200)
-    val fitScale = minOf(displayWdp.value / hostW, displayHdp.value / hostH).coerceAtLeast(0.05f)
-    val hostView = remember(widget.appWidgetId, info, hostW, hostH) {
-        info?.let { hostManager.createHostView(it, widget.appWidgetId, hostW, hostH) }
+    // Match MaskActivity rendering: host laid out at provider native size,
+    // then scaled by frame/scaleContent and fitted into the preview.
+    val baseW = info?.minWidth?.coerceAtLeast(120) ?: widget.widthDp.coerceIn(80, 1200)
+    val baseH = info?.minHeight?.coerceAtLeast(80) ?: widget.heightDp.coerceIn(60, 1200)
+    val frameW = widget.widthDp.coerceIn(80, 1200)
+    val frameH = widget.heightDp.coerceIn(60, 1200)
+    val fit = minOf(displayWdp.value / frameW, displayHdp.value / frameH).coerceAtLeast(0.05f)
+    val contentScaleX = if (widget.scaleContent) frameW.toFloat() / baseW else 1f
+    val contentScaleY = if (widget.scaleContent) frameH.toFloat() / baseH else 1f
+    val hostView = remember(widget.appWidgetId, info, baseW, baseH) {
+        info?.let { hostManager.createHostView(it, widget.appWidgetId, baseW, baseH) }
     }
 
     AlertDialog(
@@ -1510,15 +1585,15 @@ private fun WidgetCropStylingDialog(
                                         }
                                     },
                                     update = { view ->
-                                        hostManager.updateSize(view, hostW, hostH)
+                                        hostManager.updateSize(view, baseW, baseH)
                                         hostManager.applyWidgetStyle(view, bgMode, whiteText)
                                     },
                                     modifier = Modifier
-                                        .size(hostW.dp, hostH.dp)
+                                        .size(baseW.dp, baseH.dp)
                                         .graphicsLayer {
                                             transformOrigin = TransformOrigin(0f, 0f)
-                                            scaleX = fitScale
-                                            scaleY = fitScale
+                                            scaleX = contentScaleX * fit
+                                            scaleY = contentScaleY * fit
                                         }
                                 )
 
