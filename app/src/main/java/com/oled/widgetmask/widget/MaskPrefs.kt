@@ -1,4 +1,4 @@
-package com.oled.widgetmask.widget
+﻿package com.oled.widgetmask.widget
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -47,7 +47,8 @@ data class MaskPrefs(
     val showHint: Boolean = true,
     val setupScrollIndex: Int = 0,
     val setupScrollOffset: Int = 0,
-    val maskScrollY: Int = 0
+    val maskScrollY: Int = 0,
+    val lockScreenOnMaskExit: Boolean = false
 ) {
     val primaryWidgetId: Int get() = widgets.firstOrNull()?.appWidgetId ?: -1
 }
@@ -69,6 +70,7 @@ object MaskPrefsRepo {
     private val KEY_SETUP_SCROLL_INDEX = intPreferencesKey("setup_scroll_index")
     private val KEY_SETUP_SCROLL_OFFSET = intPreferencesKey("setup_scroll_offset")
     private val KEY_MASK_SCROLL_Y = intPreferencesKey("mask_scroll_y")
+    private val KEY_LOCK_ON_MASK_EXIT = booleanPreferencesKey("lock_screen_on_mask_exit")
 
     fun flow(context: Context): Flow<MaskPrefs> = context.dataStore.data.map { p ->
         val legacyId = p[KEY_WIDGET_ID] ?: -1
@@ -94,7 +96,8 @@ object MaskPrefsRepo {
             showHint = p[KEY_SHOW_HINT] ?: true,
             setupScrollIndex = p[KEY_SETUP_SCROLL_INDEX] ?: 0,
             setupScrollOffset = p[KEY_SETUP_SCROLL_OFFSET] ?: 0,
-            maskScrollY = p[KEY_MASK_SCROLL_Y] ?: 0
+            maskScrollY = p[KEY_MASK_SCROLL_Y] ?: 0,
+            lockScreenOnMaskExit = p[KEY_LOCK_ON_MASK_EXIT] ?: false
         )
     }
 
@@ -174,6 +177,10 @@ object MaskPrefsRepo {
 
     suspend fun setMaskScrollY(context: Context, y: Int) {
         context.dataStore.edit { it[KEY_MASK_SCROLL_Y] = max(0, y) }
+    }
+
+    suspend fun setLockScreenOnMaskExit(context: Context, enabled: Boolean) {
+        context.dataStore.edit { it[KEY_LOCK_ON_MASK_EXIT] = enabled }
     }
 
     private fun currentWidgets(p: androidx.datastore.preferences.core.Preferences): List<MaskWidget> {
