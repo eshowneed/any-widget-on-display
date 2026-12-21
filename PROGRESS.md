@@ -176,3 +176,29 @@
 - Local APK: `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.9-fixes-v14-run146.apk` (16366316 bytes, SHA256 `A42D2E27F0B1AF7301FF64E68FE429A4AF962DDA86C4EFF0405277230966533A`). Copy at `latest-apk\app-debug.apk`.
 - Device verification pending: nav-bar hiding/edge-swipe, 4 corner handles + frame tracking, scaleContent toggle (icons), crop text not scaling, preview fitting, settings text layout. Arabic localization and 1-minute widget sync remain in backlog.
 - Note: GitHub web editor CodeMirror paste creates EMPTY commits; only the Upload-files flow reliably changes file content. All 6 files verified remote == local before CI.
+
+### Local UI fixes (2026-12-20, not pushed / not CI-verified)
+- Addressed user report: "live preview in widget control and in visual crop editor isn't showing widget completely".
+  - SetupScreen.kt WidgetPreview: now renders the host view at the widget's configured size (widthDp/heightDp) and scales it down uniformly with graphicsLayer (it = min(boxW/nativeW, boxH/nativeH)) so the whole widget is visible in the preview box (no tiny-provider-min-size rendering). Crop is still shown only as an outline.
+  - SetupScreen.kt visual crop editor: now renders at the widget's configured size (hostW/hostH = widget widthDp/heightDp) and scales down uniformly (itScale) so big widgets are fully visible in the crop editor; crop frame math still uses the displayed box size.
+- Addressed "resize mode it should be a small two icons on the scaling frame in the mask besides the X button of delete":
+  - MaskActivity.kt: added a small ↔ resize indicator icon next to the red ✕ delete icon in the selected-widget overlay (positioned outside the widget box, above or below depending on space). Actual resize still uses the 4 corner handles.
+- Addressed "add some button for return to default in widget control":
+  - SetupScreen.kt widget settings dialog: added Default button (resets size/offset/crop/style/scaleContent to defaults) next to Apply.
+- Addressed "three buttons \"layout\" and \"crop\" and \"style\" have text in two lignes":
+  - SetupScreen.kt: tab labels changed to Layout/Crop/Style, single-line (maxLines=1, softWrap=false), smaller label style/padding to avoid wrapping.
+- Files changed locally: pp/src/main/java/com/oled/widgetmask/SetupScreen.kt, pp/src/main/java/com/oled/widgetmask/MaskActivity.kt, PROGRESS.md.
+- NOT built locally (no Android SDK/Gradle in this environment). NOT pushed to GitHub. No new CI run/APK yet.
+- Next: push changed files to GitHub main via upload flow (web editor paste is unreliable), trigger CI, wait for green, download APK artifact, report exact local APK path + SHA256.
+
+### Push/CI status (2026-12-21)
+- Pushed to GitHub main via Upload-files flow (verified in commit history):
+  - 7b07548 "Fix preview sizing, mask resize icons, default button": MaskActivity.kt, SetupScreen.kt.
+  - 5351277 "Add manual refresh icon on mask frame": updated MaskActivity.kt (adds ↻ beside ↔ and ✕).
+  - 905997b "Add best-effort manual widget update": WidgetHostManager.kt (equestUpdate via ACTION_APPWIDGET_UPDATE).
+  - 4493d19 "Bump versionCode 15 / 1.9-ui-fixes": pp/build.gradle.kts.
+- CI runs auto-triggered: #148 (7b07548), #149 (5351277), #150 (905997b), #151 (4493d19) failed for known compile issues:
+  - SetupScreen.kt:1111/1117 Unresolved reference: PaddingValues (missing import) — fixed locally by adding import androidx.compose.foundation.layout.PaddingValues; must push.
+  - MaskActivity.kt:279 Unresolved reference: requestUpdate in #149 only because WidgetHostManager.kt was not pushed until #150; resolved by subsequent push.
+- Added user note: some widgets do not update content each minute; added manual refresh icon ↻ on mask frame (best-effort: provider must respond to ACTION_APPWIDGET_UPDATE). This does not implement 1-minute auto-sync (still backlog).
+- Next: push fixed SetupScreen.kt, wait for green CI, download APK, report exact local path + SHA256, then update PROGRESS with final status.
