@@ -274,6 +274,9 @@ private fun MaskScreen(
                                         hostManager.deleteId(appWidgetId)
                                         selectedId = null
                                     }
+                                },
+                                onRefresh = {
+                                    hostManager.requestUpdate(widget.appWidgetId)
                                 }
                             )
                         }
@@ -295,7 +298,8 @@ private fun BoxScope.MaskWidgetItem(
     onSelect: () -> Unit,
     onMove: (dxDp: Float, dyDp: Float) -> Unit,
     onResize: (xDp: Float, yDp: Float, widthDp: Int, heightDp: Int) -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    onRefresh: () -> Unit
 ) {
     val density = LocalDensity.current
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
@@ -496,7 +500,7 @@ private fun BoxScope.MaskWidgetItem(
             Box(cornerHandle(3, Alignment.BottomStart))
             Box(cornerHandle(4, Alignment.BottomEnd))
             // Small action icons on the resize frame (beside the delete X).
-            // They are positioned outside the widget box so they don't cover content.
+            // Positioned outside the widget box so they don't cover content.
             val actionTop = if (yDp.dp >= 40.dp) (-36).dp else widget.heightDp.dp + 6.dp
             Row(
                 modifier = Modifier
@@ -512,8 +516,21 @@ private fun BoxScope.MaskWidgetItem(
                         .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    // Resize indicator (two arrows). No action yet; makes the mode obvious.
+                    // Resize indicator (two arrows). Actual resize uses the corner handles.
                     Text(text = "↔", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(handleSize)
+                        .background(Color(0xCC101018), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
+                        .pointerInput(widget.id) {
+                            detectTapGestures(onTap = { onRefresh() })
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Manual refresh for widgets whose provider doesn't auto-update every minute.
+                    Text(text = "↻", color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
                 Box(
                     modifier = Modifier
