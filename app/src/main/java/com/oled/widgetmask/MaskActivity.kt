@@ -2,7 +2,6 @@
 
 import android.app.KeyguardManager
 import android.content.Context
-import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -136,7 +135,7 @@ class MaskActivity : ComponentActivity() {
         lockRequested = true
         val locked = requestLockScreen()
         if (!locked && showToastIfUnavailable) {
-            Toast.makeText(this, "Enable Accessibility lock for Any Widget on Display to lock on exit.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Enable device admin for Any Widget on Display to lock on exit.", Toast.LENGTH_LONG).show()
             promptEnableLockPermission()
         }
         if (!isFinishing) finish()
@@ -157,34 +156,34 @@ class MaskActivity : ComponentActivity() {
         }
     }
 
-    private fun canUseAccessibilityLock(): Boolean {
-        val enabled = android.provider.Settings.Secure.getString(
-            contentResolver,
-            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        val me = android.content.ComponentName(this, LockAccessibilityService::class.java).flattenToString()
-        return enabled.split(':').any { it.equals(me, ignoreCase = true) } &&
-            LockAccessibilityService.instance != null
+    private fun isDeviceAdminActive(): Boolean {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
+            ?: return false
+        return dpm.isAdminActive(android.content.ComponentName(this, LockAdminReceiver::class.java))
     }
 
     private fun requestLockScreen(): Boolean {
-        // Accessibility lock behaves like power-button lock, so fingerprint unlock still works.
-        // (Device Admin lockNow() is intentionally NOT used as fallback because it may force PIN/password.)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && canUseAccessibilityLock()) {
-            val ok = LockAccessibilityService.instance
-                ?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) == true
-            if (ok) return true
-        }
-        return false
+        // Device Admin force-lock uses the normal keyguard, so fingerprint unlock normally still works.
+        // No AccessibilityService is declared: Google Play Protect blocks sideloaded APKs that declare one.
+        if (!isDeviceAdminActive()) return false
+        return runCatching {
+            (getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager).lockNow()
+            true
+        }.getOrDefault(false)
     }
 
     fun promptEnableLockPermission() {
-        // Prefer accessibility service (fingerprint-friendly).
-        if (!canUseAccessibilityLock()) {
-            runCatching {
-                startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-        }
+        if (isDeviceAdminActive()) return
+        val intent = android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+            .putExtra(
+                android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                android.content.ComponentName(this, LockAdminReceiver::class.java)
+            )
+            .putExtra(
+                android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "Allow Any Widget on Display to lock the screen when you exit the mask."
+            )
+        runCatching { startActivity(intent) }
     }
 }
 

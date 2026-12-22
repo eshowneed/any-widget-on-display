@@ -3,6 +3,7 @@
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -617,16 +618,18 @@ fun SetupScreen(
                                 onCheckedChange = { checked ->
                                     scope.launch { MaskPrefsRepo.setLockScreenOnMaskExit(context, checked) }
                                     if (checked) {
-                                        // Prefer Accessibility lock (power-button style) so fingerprint unlock still works.
-                                        val enabledServices = android.provider.Settings.Secure.getString(
-                                            context.contentResolver,
-                                            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-                                        ) ?: ""
-                                        val me = android.content.ComponentName(context, LockAccessibilityService::class.java).flattenToString()
-                                        val accEnabled = enabledServices.split(':').any { it.equals(me, ignoreCase = true) }
-                                        if (!accEnabled) {
-                                            Toast.makeText(context, "Enable \"Any Widget on Display\" accessibility service for fingerprint-friendly lock.", Toast.LENGTH_LONG).show()
-                                            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                                        // Device Admin force-lock uses the normal keyguard; fingerprint normally still works.
+                                        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
+                                        val admin = android.content.ComponentName(context, LockAdminReceiver::class.java)
+                                        if (dpm?.isAdminActive(admin) != true) {
+                                            Toast.makeText(context, "Allow Any Widget on Display device admin to lock the screen on exit.", Toast.LENGTH_LONG).show()
+                                            val intent = android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                                                .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                                                .putExtra(
+                                                    android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                                    "Allow Any Widget on Display to lock the screen when you exit the mask."
+                                                )
+                                            runCatching { context.startActivity(intent) }
                                         }
                                     }
                                 }
