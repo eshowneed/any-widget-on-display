@@ -617,20 +617,16 @@ fun SetupScreen(
                                 onCheckedChange = { checked ->
                                     scope.launch { MaskPrefsRepo.setLockScreenOnMaskExit(context, checked) }
                                     if (checked) {
-                                        val dpm = context.getSystemService(android.content.Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
-                                        val admin = android.content.ComponentName(context, LockAdminReceiver::class.java)
-                                        if (dpm?.isAdminActive(admin) != true) {
-                                            runCatching {
-                                                context.startActivity(
-                                                    android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-                                                        putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
-                                                        putExtra(
-                                                            android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                                                            "Allow Any Widget on Display to lock the screen when you exit the mask."
-                                                        )
-                                                    }
-                                                )
-                                            }
+                                        // Prefer Accessibility lock (power-button style) so fingerprint unlock still works.
+                                        val enabledServices = android.provider.Settings.Secure.getString(
+                                            context.contentResolver,
+                                            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                                        ) ?: ""
+                                        val me = android.content.ComponentName(context, LockAccessibilityService::class.java).flattenToString()
+                                        val accEnabled = enabledServices.split(':').any { it.equals(me, ignoreCase = true) }
+                                        if (!accEnabled) {
+                                            Toast.makeText(context, "Enable \"Any Widget on Display\" accessibility service for fingerprint-friendly lock.", Toast.LENGTH_LONG).show()
+                                            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                                         }
                                     }
                                 }
@@ -787,18 +783,14 @@ private fun WidgetPreview(
                 )
             }
         } else {
-            // Match MaskActivity rendering exactly:
-            // - host view is laid out at the provider's native min size
-            // - content scale follows widget.scaleContent (frame-only vs scale content)
-            // - crop is applied as zoom+translate into the widget frame
-            // - the whole frame is uniformly fit into the preview box
-            val baseW = info.minWidth.coerceAtLeast(120)
-            val baseH = info.minHeight.coerceAtLeast(80)
+            // Render at the user's configured frame size so the full widget is laid out
+            // (fixes "only parts of widget" in card previews). Then apply crop as zoom/pan
+            // and uniformly fit the frame into the preview box.
             val frameW = widget.widthDp.coerceIn(80, 1200)
             val frameH = widget.heightDp.coerceIn(60, 1200)
             val fit = minOf(maxWidth.value / frameW, maxHeight.value / frameH).coerceAtLeast(0.05f)
-            val hostView = remember(widget.appWidgetId, baseW, baseH) {
-                hostManager.createHostView(info, widget.appWidgetId, baseW, baseH)
+            val hostView = remember(widget.appWidgetId, frameW, frameH) {
+                hostManager.createHostView(info, widget.appWidgetId, frameW, frameH)
             }
             val cropX = widget.cropX.coerceIn(0f, 1f)
             val cropY = widget.cropY.coerceIn(0f, 1f)
@@ -829,7 +821,7 @@ private fun WidgetPreview(
                             }
                         },
                         update = { view ->
-                            hostManager.updateSize(view, baseW, baseH)
+                            hostManager.updateSize(view, frameW, frameH)
                             hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
                             view.isClickable = false
                             view.isLongClickable = false
@@ -837,15 +829,11 @@ private fun WidgetPreview(
                             view.isFocusableInTouchMode = false
                         },
                         modifier = Modifier
-                            .size(baseW.dp, baseH.dp)
+                            .size(frameW.dp, frameH.dp)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(0f, 0f)
-                                val contentScaleX =
-                                    if (widget.scaleContent) frameW.toFloat() / baseW else 1f
-                                val contentScaleY =
-                                    if (widget.scaleContent) frameH.toFloat() / baseH else 1f
-                                val sx = (contentScaleX / effCropW) * fit
-                                val sy = (contentScaleY / effCropH) * fit
+                                val sx = fit / effCropW
+                                val sy = fit / effCropH
                                 scaleX = sx
                                 scaleY = sy
                                 translationX = -effCropX * size.width * sx

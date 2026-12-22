@@ -80,6 +80,8 @@ import kotlin.math.roundToInt
 
 class MaskActivity : ComponentActivity() {
     private lateinit var hostManager: WidgetHostManager
+    @Volatile private var lockOnExitEnabled: Boolean = false
+    @Volatile private var lockRequested: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,13 +96,8 @@ class MaskActivity : ComponentActivity() {
                     MaskScreen(
                         hostManager = hostManager,
                         onExit = { finish() },
-                        onExitAndLock = {
-                            val locked = requestLockScreen()
-                            if (!locked) {
-                                Toast.makeText(this, "Screen lock is not available on this device.", Toast.LENGTH_SHORT).show()
-                            }
-                            finish()
-                        }
+                        onExitAndLock = { lockAndFinish(showToastIfUnavailable = true) },
+                        onLockOnExitChanged = { lockOnExitEnabled = it }
                     )
                 }
             }
@@ -116,6 +113,33 @@ class MaskActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         hostManager.stopListening()
+        // If the user leaves the mask by any means (home/recents/gesture/system button),
+        // also lock the screen when the option is enabled.
+        if (lockOnExitEnabled && !isChangingConfigurations && !isFinishing) {
+            lockAndFinish(showToastIfUnavailable = false)
+        }
+    }
+
+    override fun onDestroy() {
+        if (lockOnExitEnabled && !isChangingConfigurations && !lockRequested) {
+            // Best-effort fallback.
+            requestLockScreen()
+        }
+        super.onDestroy()
+    }
+
+    private fun lockAndFinish(showToastIfUnavailable: Boolean) {
+        if (lockRequested) {
+            if (!isFinishing) finish()
+            return
+        }
+        lockRequested = true
+        val locked = requestLockScreen()
+        if (!locked && showToastIfUnavailable) {
+            Toast.makeText(this, "Enable Accessibility lock for Any Widget on Display to lock on exit.", Toast.LENGTH_LONG).show()
+            promptEnableLockPermission()
+        }
+        if (!isFinishing) finish()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -133,27 +157,34 @@ class MaskActivity : ComponentActivity() {
         }
     }
 
+    private fun canUseAccessibilityLock(): Boolean {
+        val enabled = android.provider.Settings.Secure.getString(
+            contentResolver,
+            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val me = android.content.ComponentName(this, LockAccessibilityService::class.java).flattenToString()
+        return enabled.split(':').any { it.equals(me, ignoreCase = true) } &&
+            LockAccessibilityService.instance != null
+    }
+
     private fun requestLockScreen(): Boolean {
-        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
-            ?: return false
-        val admin = android.content.ComponentName(this, LockAdminReceiver::class.java)
-        if (dpm.isAdminActive(admin)) {
-            runCatching { dpm.lockNow() }
-            return true
-        }
-        // Ask user to enable device admin once; if granted, next exit can lock.
-        runCatching {
-            startActivity(
-                android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-                    putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
-                    putExtra(
-                        android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                        "Allow Any Widget on Display to lock the screen when you exit the mask."
-                    )
-                }
-            )
+        // Accessibility lock behaves like power-button lock, so fingerprint unlock still works.
+        // (Device Admin lockNow() is intentionally NOT used as fallback because it may force PIN/password.)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && canUseAccessibilityLock()) {
+            val ok = LockAccessibilityService.instance
+                ?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) == true
+            if (ok) return true
         }
         return false
+    }
+
+    fun promptEnableLockPermission() {
+        // Prefer accessibility service (fingerprint-friendly).
+        if (!canUseAccessibilityLock()) {
+            runCatching {
+                startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
     }
 }
 
@@ -161,13 +192,15 @@ class MaskActivity : ComponentActivity() {
 private fun MaskScreen(
     hostManager: WidgetHostManager,
     onExit: () -> Unit,
-    onExitAndLock: () -> Unit
+    onExitAndLock: () -> Unit,
+    onLockOnExitChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs by MaskPrefsRepo.flow(context).collectAsState(initial = null)
 
     LaunchedEffect(Unit) { MaskPrefsRepo.ensureMigrated(context) }
+    LaunchedEffect(p?.lockScreenOnMaskExit) { onLockOnExitChanged(p?.lockScreenOnMaskExit == true) }
 
     // Burn-in: horizontal only, tiny vertical (global).
     var nudgeIndex by remember { mutableLongStateOf(0L) }
@@ -193,10 +226,36 @@ private fun MaskScreen(
     val visibleWidgets = remember(widgets) { widgets.filter { it.visible } }
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var editMode by remember { mutableStateOf(false) }
+    var pendingRemoveId by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(widgets.map { it.id to it.visible }) {
         if (selectedId != null && widgets.none { it.id == selectedId && it.visible }) selectedId = null
         if (visibleWidgets.isEmpty()) editMode = false
+    }
+
+    val pendingRemove = visibleWidgets.firstOrNull { it.id == pendingRemoveId }
+    if (pendingRemove != null) {
+        val label = hostManager.getInfo(pendingRemove.appWidgetId)?.loadLabel(context.packageManager)?.toString()
+            ?: "Widget #${pendingRemove.appWidgetId}"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingRemoveId = null },
+            title = { Text("Remove widget?") },
+            text = { Text("Remove \"$label\" from the mask? This cannot be undone.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val target = pendingRemove
+                    pendingRemoveId = null
+                    scope.launch {
+                        MaskPrefsRepo.removeWidget(context, target.id)
+                        hostManager.deleteId(target.appWidgetId)
+                        if (selectedId == target.id) selectedId = null
+                    }
+                }) { Text("Remove") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingRemoveId = null }) { Text("Cancel") }
+            }
+        )
     }
 
     val burnShift = (p?.burnInShiftDp ?: 6)
@@ -311,14 +370,7 @@ private fun MaskScreen(
                                         }
                                     }
                                 },
-                                onRemove = {
-                                    scope.launch {
-                                        val appWidgetId = widget.appWidgetId
-                                        MaskPrefsRepo.removeWidget(context, widget.id)
-                                        hostManager.deleteId(appWidgetId)
-                                        selectedId = null
-                                    }
-                                },
+                                onRemove = { pendingRemoveId = widget.id },
                                 onRefresh = {
                                     hostManager.requestUpdate(widget.appWidgetId)
                                 },
@@ -463,7 +515,8 @@ private fun BoxScope.MaskWidgetItem(
                         .pointerInput(widget.id) {
                             detectTapGestures(
                                 onTap = { onSelect() },
-                                onLongPress = { onSelect() }
+                                onLongPress = { onSelect() },
+                                onDoubleTap = { exitMask() }
                             )
                         }
                 )
@@ -473,7 +526,10 @@ private fun BoxScope.MaskWidgetItem(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(widget.id) {
-                        detectTapGestures(onLongPress = { onSelect() })
+                        detectTapGestures(
+                            onLongPress = { onSelect() },
+                            onDoubleTap = { exitMask() }
+                        )
                     }
             )
         }
