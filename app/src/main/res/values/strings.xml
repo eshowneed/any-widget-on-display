@@ -2,4 +2,5 @@
     <string name="app_name">Any Widget on Display</string>
     <string name="mask_hint">Long-press empty space or a widget to edit. Double-tap empty space to exit.</string>
     <string name="overlay_hint">Double-tap to close overlay.</string>
+    <string name="lock_accessibility_description">Lets Any Widget on Display lock the screen when you exit the mask. This uses the same lock as the power button, so fingerprint unlock still works. The app does not read screen content.</string>
 </resources>
