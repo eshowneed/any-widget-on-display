@@ -1,4 +1,4 @@
-package com.oled.widgetmask
+﻿package com.oled.widgetmask
 
 import android.app.KeyguardManager
 import android.content.Context
@@ -202,9 +202,10 @@ private fun MaskScreen(
     LaunchedEffect(Unit) { MaskPrefsRepo.ensureMigrated(context) }
     LaunchedEffect(p?.lockScreenOnMaskExit) { onLockOnExitChanged(p?.lockScreenOnMaskExit == true) }
 
+    val p = prefs
+
     // Burn-in: horizontal only, tiny vertical (global).
     var nudgeIndex by remember { mutableLongStateOf(0L) }
-    val p = prefs
     LaunchedEffect(p?.burnInEnabled, p?.burnInIntervalSeconds) {
         if (p?.burnInEnabled == true) {
             while (true) {
