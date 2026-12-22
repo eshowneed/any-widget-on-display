@@ -198,11 +198,10 @@ private fun MaskScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs by MaskPrefsRepo.flow(context).collectAsState(initial = null)
+    val p = prefs
 
     LaunchedEffect(Unit) { MaskPrefsRepo.ensureMigrated(context) }
     LaunchedEffect(p?.lockScreenOnMaskExit) { onLockOnExitChanged(p?.lockScreenOnMaskExit == true) }
-
-    val p = prefs
 
     // Burn-in: horizontal only, tiny vertical (global).
     var nudgeIndex by remember { mutableLongStateOf(0L) }
