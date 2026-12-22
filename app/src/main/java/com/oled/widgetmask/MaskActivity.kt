@@ -380,7 +380,8 @@ private fun MaskScreen(
                                             it.copy(scaleContent = !it.scaleContent)
                                         }
                                     }
-                                }
+                                },
+                                onExitMask = exitMask
                             )
                         }
                     }
@@ -403,7 +404,8 @@ private fun BoxScope.MaskWidgetItem(
     onResize: (xDp: Float, yDp: Float, widthDp: Int, heightDp: Int) -> Unit,
     onRemove: () -> Unit,
     onRefresh: () -> Unit,
-    onToggleScaleContent: () -> Unit
+    onToggleScaleContent: () -> Unit,
+    onExitMask: () -> Unit
 ) {
     val density = LocalDensity.current
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
@@ -516,7 +518,7 @@ private fun BoxScope.MaskWidgetItem(
                             detectTapGestures(
                                 onTap = { onSelect() },
                                 onLongPress = { onSelect() },
-                                onDoubleTap = { exitMask() }
+                                onDoubleTap = { onExitMask() }
                             )
                         }
                 )
@@ -528,7 +530,7 @@ private fun BoxScope.MaskWidgetItem(
                     .pointerInput(widget.id) {
                         detectTapGestures(
                             onLongPress = { onSelect() },
-                            onDoubleTap = { exitMask() }
+                            onDoubleTap = { onExitMask() }
                         )
                     }
             )
