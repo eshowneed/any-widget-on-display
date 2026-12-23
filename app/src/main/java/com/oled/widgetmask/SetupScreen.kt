@@ -721,11 +721,39 @@ fun SetupScreen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "Mask: long-press to edit, drag to move, 4 corner handles to resize, frame/scale icons to change resize mode, refresh icon to reload, red X to remove. Tap empty space to lock edit; double-tap to exit.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OledPalette.TextDim
-                    )
+                    var showMaskHelp by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, OledPalette.Border, RoundedCornerShape(10.dp))
+                            .clickable { showMaskHelp = !showMaskHelp }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(OledPalette.CyanDim),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("i", style = MaterialTheme.typography.labelSmall, color = OledPalette.Cyan)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (showMaskHelp) "Hide mask controls" else "Mask controls (tap for help)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OledPalette.TextDim
+                        )
+                    }
+                    if (showMaskHelp) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Mask: long-press to edit, drag to move, 4 corner handles to resize, frame/scale icons to change resize mode, refresh icon to reload, red X to remove. Tap empty space to lock edit; double-tap to exit.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OledPalette.TextDim
+                        )
+                    }
                     Spacer(Modifier.height(28.dp))
                 }
             }
@@ -772,27 +800,25 @@ private fun WidgetRow(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val previewWidth = 124.dp
-            val previewHeight = (124f * widget.heightDp / widget.widthDp).coerceIn(70f, 132f).dp
-            Box(
-                modifier = Modifier
-                    .size(previewWidth, previewHeight)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black)
-                    .border(1.dp, OledPalette.Border, RoundedCornerShape(12.dp))
-                    .alpha(if (widget.visible) 1f else 0.35f)
-            ) {
-                WidgetPreview(
-                    widget = widget,
-                    hostManager = hostManager,
-                    modifier = Modifier.fillMaxSize(),
-                    interactive = selected
-                )
-            }
-
-            Spacer(Modifier.width(12.dp))
-
             Column(modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (selected) 180.dp else 110.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black)
+                        .border(1.dp, if (selected) OledPalette.Cyan.copy(alpha = 0.6f) else OledPalette.Border, RoundedCornerShape(12.dp))
+                        .alpha(if (widget.visible) 1f else 0.35f)
+                ) {
+                    WidgetPreview(
+                        widget = widget,
+                        hostManager = hostManager,
+                        modifier = Modifier.fillMaxSize(),
+                        interactive = selected
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = "${index + 1}. $label",
                     style = MaterialTheme.typography.titleSmall,
@@ -908,7 +934,7 @@ private fun WidgetPreview(
             val gestureModifier = if (interactive) {
                 Modifier.pointerInput(widget.id, maxWidth, maxHeight) {
                     detectTransformGestures { _, pan, zoom, _ ->
-                        userZoom = (userZoom * zoom).coerceIn(1f, 4f)
+                        userZoom = (userZoom * zoom).coerceIn(0.5f, 4f)
                         val limitX = (frameW * fit * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
                         val limitY = (frameH * fit * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
                         panX = (panX + pan.x).coerceIn(-limitX, limitX)
@@ -921,6 +947,7 @@ private fun WidgetPreview(
                 }
             } else Modifier
 
+            var showHelp by remember(widget.id) { mutableStateOf(false) }
             Box(Modifier.fillMaxSize().then(gestureModifier), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
@@ -973,16 +1000,31 @@ private fun WidgetPreview(
                     }
                 }
                 if (interactive) {
-                    Text(
-                        text = if (userZoom > 1.01f) "pinch/drag · double-tap reset" else "pinch to zoom · drag to pan",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OledPalette.TextDim.copy(alpha = 0.8f),
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 4.dp)
-                            .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .border(1.dp, OledPalette.Border, RoundedCornerShape(12.dp))
+                            .clickable { showHelp = !showHelp },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("i", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim)
+                    }
+                    if (showHelp) {
+                        Text(
+                            text = "Pinch to zoom in/out ? drag to move ? double-tap to reset",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OledPalette.TextDim,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(6.dp)
+                                .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }

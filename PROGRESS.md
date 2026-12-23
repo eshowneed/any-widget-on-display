@@ -324,3 +324,27 @@
 - minSdk lowered to 24: compile/CI must confirm no API-26-only calls remain (overlay code already guards VERSION_CODES.O). Needs real-device checks on older Android/OEMs.
 - "Works on different brands" depends on OEM widget/provider behavior; no Samsung-only API was added, but cannot be proven without devices.
 - Still backlog (unchanged): 1-minute widget auto-sync; Arabic localization; RTL crop/scale polish; overlay crop/zoom parity.
+
+
+## Update (2026-12-23) ? preview/help/reload UX fixes (local, NOT built)
+
+### User-reported issues
+- Main widget preview too small for two-finger gestures; zoom only in (no zoom out); instruction text hides the view.
+- Picker shows widget shape for some widgets but no content example.
+- Instructions should be hidden behind a small info icon (tap to show).
+- Mask force-reload icon did not work / no loading feedback.
+
+### Changes made (local)
+- pp/src/main/java/com/oled/widgetmask/SetupScreen.kt
+  - Main widget card preview is now full-width (larger height, bigger when selected) so pinch gestures are possible.
+  - Preview interaction now supports zoom out + in (  - Replaced always-visible preview hint with a small i icon; hint text shows only after tap.
+  - Replaced always-visible mask-controls paragraph with a small i help row (tap to expand).
+  - Note: picker "content example" is still limited by what providers expose (Android often exposes only static preview/icon; real content requires a bound/hosted widget state).
+- pp/src/main/java/com/oled/widgetmask/MaskActivity.kt
+  - Reload button now shows visible feedback (spinner while refreshing + green accent) and is temporarily disabled during refresh. It still does best-effort provider update and recreates the host view.
+- pp/build.gradle.kts
+  - Bumped ersionCode 19 -> 20, ersionName 1.11-preview-compat -> 1.11.1-preview-fixes.
+
+### Validation / status
+- NOT built (no local Android SDK/Gradle/adb). No CI run triggered in this step.
+- No new APK downloaded/produced in this step.

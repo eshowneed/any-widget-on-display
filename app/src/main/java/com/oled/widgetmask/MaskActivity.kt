@@ -228,6 +228,13 @@ private fun MaskScreen(
     var editMode by remember { mutableStateOf(false) }
     var pendingRemoveId by remember { mutableStateOf<Long?>(null) }
     val refreshNonces = remember { androidx.compose.runtime.mutableStateMapOf<Long, Int>() }
+    var refreshingWidgetId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(refreshingWidgetId) {
+        val id = refreshingWidgetId ?: return@LaunchedEffect
+        delay(900)
+        if (refreshingWidgetId == id) refreshingWidgetId = null
+    }
 
     LaunchedEffect(widgets.map { it.id to it.visible }) {
         if (selectedId != null && widgets.none { it.id == selectedId && it.visible }) selectedId = null
@@ -373,6 +380,7 @@ private fun MaskScreen(
                                 },
                                 onRemove = { pendingRemoveId = widget.id },
                                 onRefresh = {
+                                    refreshingWidgetId = widget.id
                                     hostManager.requestUpdate(widget.appWidgetId)
                                     refreshNonces[widget.id] = (refreshNonces[widget.id] ?: 0) + 1
                                 },
@@ -384,7 +392,8 @@ private fun MaskScreen(
                                     }
                                 },
                                 onExitMask = exitMask,
-                                refreshNonce = refreshNonces[widget.id] ?: 0
+                                refreshNonce = refreshNonces[widget.id] ?: 0,
+                                isRefreshing = refreshingWidgetId == widget.id
                             )
                         }
                     }
@@ -412,7 +421,8 @@ private fun BoxScope.MaskWidgetItem(
     onRefresh: () -> Unit,
     onToggleScaleContent: () -> Unit,
     onExitMask: () -> Unit,
-    refreshNonce: Int = 0
+    refreshNonce: Int = 0,
+    isRefreshing: Boolean = false
 ) {
     val density = LocalDensity.current
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
@@ -673,18 +683,26 @@ private fun BoxScope.MaskWidgetItem(
                     modifier = Modifier
                         .size(handleSize)
                         .background(Color(0xCC101018), RoundedCornerShape(6.dp))
-                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
-                        .pointerInput(widget.id) {
-                            detectTapGestures(onTap = { onRefresh() })
+                        .border(1.dp, if (isRefreshing) Color(0xFF7CFFB2) else Color(0xFF4A90E2), RoundedCornerShape(6.dp))
+                        .pointerInput(widget.id, isRefreshing) {
+                            detectTapGestures(onTap = { if (!isRefreshing) onRefresh() })
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "Force reload",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    if (isRefreshing) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            color = Color(0xFF7CFFB2),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Force reload",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
