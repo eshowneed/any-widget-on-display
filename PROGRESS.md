@@ -414,3 +414,8 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 - Fix (local): `WidgetHostManager.reloadWidget(appWidgetId)` now does `host.stopListening()` -> `host.startListening()` then `requestUpdate(appWidgetId)` (same rebind effect as exit/re-enter, plus provider nudge). `MaskActivity` uses it for both the manual reload icon and the 1-minute auto-sync path.
 - Battery: no new 24/7/background polling. 1-minute sync remains opt-in (OFF by default) and runs only while mask is open.
 - Build: version bumped to versionCode 24 / 1.13.1-reload-fix; pushed to main and CI triggered (see run below). APK to be downloaded after green run.
+## Update (2026-12-23) - mask zoom + Play/Redmi prep (v25, 1.14.0-zoom-play)
+- User request: when a widget is selected in mask (frame visible), allow zoom in/out with an icon to return to default size (default = size set in settings).
+- Fix: added per-widget `maskZoom` (default 1.0, persisted in prefs). In mask edit mode selected widget shows zoom-out / zoom-in / reset icons; reset restores the settings size (`maskZoom=1.0`). Frame renders at `widthDp*maskZoom`/`heightDp*maskZoom` and uses same scaleContent/crop logic.
+- Also started Play/Redmi compatibility prep (manifest/build hardening). No 24/7 background polling added; auto-sync remains opt-in and only while mask is open.
+- Build pushed to main for CI; APK downloaded after green run (see local path below).

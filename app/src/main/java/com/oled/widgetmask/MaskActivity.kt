@@ -33,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -200,7 +202,7 @@ private fun MaskScreen(
     val prefs by MaskPrefsRepo.flow(context).collectAsState(initial = null)
     val p = prefs
 
-    LaunchedEffect(Unit) { MaskPrefsRepo.ensureMigrated(context) }
+    LaunchedEffect(Unit) { MaskPrefsRepo.ensureMigrated(context); com.oled.widgetmask.util.DebugLog.log("mask", "open widgets=${p?.widgets?.size ?: 0}") }
     LaunchedEffect(p?.lockScreenOnMaskExit) { onLockOnExitChanged(p?.lockScreenOnMaskExit == true) }
 
     // Burn-in: horizontal only, tiny vertical (global).
@@ -406,6 +408,19 @@ private fun MaskScreen(
                                         }
                                     }
                                 },
+                                onZoomChange = { factor ->
+                                    scope.launch {
+                                        MaskPrefsRepo.updateWidget(context, widget.id) {
+                                            val next = (it.maskZoom * factor).coerceIn(0.5f, 3f)
+                                            it.copy(maskZoom = next)
+                                        }
+                                    }
+                                },
+                                onZoomReset = {
+                                    scope.launch {
+                                        MaskPrefsRepo.updateWidget(context, widget.id) { it.copy(maskZoom = 1f) }
+                                    }
+                                },
                                 onExitMask = exitMask,
                                 refreshNonce = refreshNonces[widget.id] ?: 0,
                                 isRefreshing = refreshingWidgetId == widget.id
@@ -435,6 +450,8 @@ private fun BoxScope.MaskWidgetItem(
     onRemove: () -> Unit,
     onRefresh: () -> Unit,
     onToggleScaleContent: () -> Unit,
+    onZoomChange: (factor: Float) -> Unit,
+    onZoomReset: () -> Unit,
     onExitMask: () -> Unit,
     refreshNonce: Int = 0,
     isRefreshing: Boolean = false
@@ -455,6 +472,9 @@ private fun BoxScope.MaskWidgetItem(
         onDispose { }
     }
 
+    val zoom = widget.maskZoom.coerceIn(0.5f, 3f)
+    val frameWidthDp = (widget.widthDp * zoom).coerceIn(80f, 1400f)
+    val frameHeightDp = (widget.heightDp * zoom).coerceIn(60f, 1400f)
     val xDp = widget.offsetXDp + nudgeX
     val yDp = widget.offsetYDp + nudgeY
 
@@ -464,13 +484,13 @@ private fun BoxScope.MaskWidgetItem(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
-                .size(widget.widthDp.dp, widget.heightDp.dp)
+                .size(frameWidthDp.dp, frameHeightDp.dp)
                 .background(Color.Black)
         )
         return
     }
 
-    val handleSize = 28.dp
+    val handleSize = 26.dp
     val cropX = widget.cropX.coerceIn(0f, 1f)
     val cropY = widget.cropY.coerceIn(0f, 1f)
     val cropW = widget.cropWidth.coerceIn(0.05f, 1f)
@@ -482,7 +502,7 @@ private fun BoxScope.MaskWidgetItem(
         modifier = Modifier
             .align(Alignment.TopStart)
             .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
-            .size(widget.widthDp.dp, widget.heightDp.dp)
+            .size(frameWidthDp.dp, frameHeightDp.dp)
             .then(
                 if (selected) Modifier.border(2.dp, Color(0xFF4A90E2), RoundedCornerShape(4.dp))
                 else Modifier
@@ -515,8 +535,8 @@ private fun BoxScope.MaskWidgetItem(
                 .size(baseWidth.dp, baseHeight.dp)
                 .graphicsLayer {
                     transformOrigin = TransformOrigin(0f, 0f)
-                    val contentScaleX = if (widget.scaleContent) widget.widthDp.toFloat() / baseWidth else 1f
-                    val contentScaleY = if (widget.scaleContent) widget.heightDp.toFloat() / baseHeight else 1f
+                    val contentScaleX = if (widget.scaleContent) frameWidthDp / baseWidth else 1f
+                    val contentScaleY = if (widget.scaleContent) frameHeightDp / baseHeight else 1f
                     val sx = contentScaleX / cropW
                     val sy = contentScaleY / cropH
                     scaleX = sx
@@ -635,7 +655,7 @@ private fun BoxScope.MaskWidgetItem(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
-                .size(widget.widthDp.dp, widget.heightDp.dp)
+                .size(frameWidthDp.dp, frameHeightDp.dp)
         ) {
             Box(cornerHandle(1, Alignment.TopStart))
             Box(cornerHandle(2, Alignment.TopEnd))
@@ -643,14 +663,45 @@ private fun BoxScope.MaskWidgetItem(
             Box(cornerHandle(4, Alignment.BottomEnd))
             // Small action icons on the resize frame (beside the delete X).
             // Positioned outside the widget box so they don't cover content.
-            val actionTop = if (yDp.dp >= 40.dp) (-36).dp else widget.heightDp.dp + 6.dp
+            val actionTop = if (yDp.dp >= 40.dp) (-36).dp else frameHeightDp.dp + 6.dp
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset { IntOffset(0, actionTop.roundToPx()) },
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Quick frame zoom (selected widget). Default/reset = size set in settings.
+                Box(
+                    modifier = Modifier
+                        .size(handleSize)
+                        .background(Color(0xCC101018), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
+                        .pointerInput(widget.id) { detectTapGestures(onTap = { onZoomChange(1f / 1.1f) }) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out frame", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(handleSize)
+                        .background(Color(0xCC101018), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
+                        .pointerInput(widget.id) { detectTapGestures(onTap = { onZoomChange(1.1f) }) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in frame", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(handleSize)
+                        .background(if (kotlin.math.abs(zoom - 1f) < 0.01f) Color(0x334A90E2) else Color(0xCC101018), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
+                        .pointerInput(widget.id) { detectTapGestures(onTap = { onZoomReset() }) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.RestartAlt, contentDescription = "Reset to default size", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
                 // Scale type: frame only (keep native text/icon size).
                 Box(
                     modifier = Modifier

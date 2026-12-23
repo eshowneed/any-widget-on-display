@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 24
-        versionName = "1.13.1-reload-fix"
+        versionCode = 25
+        versionName = "1.14.0-zoom-play"
 
         vectorDrawables {
             useSupportLibrary = true

@@ -795,6 +795,31 @@ fun SetupScreen(
                         )
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = OledPalette.Panel),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text("Debug / support log", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Local-only record of reload/mask events (helps diagnose stale widgets). No network. Not enabled in background.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                val text = com.oled.widgetmask.util.DebugLog.dump()
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("AnyWidgetOnDisplay debug log", text))
+                                android.widget.Toast.makeText(context, "Debug log copied", android.widget.Toast.LENGTH_SHORT).show()
+                            }) { Text("Copy log") }
+                            OutlinedButton(onClick = {
+                                com.oled.widgetmask.util.DebugLog.clear()
+                                android.widget.Toast.makeText(context, "Debug log cleared", android.widget.Toast.LENGTH_SHORT).show()
+                            }) { Text("Clear") }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(28.dp))
                 }
             }

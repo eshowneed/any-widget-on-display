@@ -16,6 +16,7 @@ import android.view.ViewGroup
 import android.widget.RemoteViews
 import android.widget.TextView
 import java.util.WeakHashMap
+import com.oled.widgetmask.util.DebugLog
 
 /**
  * Thin wrapper over [AppWidgetHost] for this app.
@@ -53,6 +54,7 @@ class WidgetHostManager(private val context: Context) {
      * ACTION_APPWIDGET_UPDATE broadcast for this specific widget id.
      */
     fun requestUpdate(appWidgetId: Int) {
+        DebugLog.log("widget", "requestUpdate id=$appWidgetId")
         val info = getInfo(appWidgetId) ?: return
         val intent = android.content.Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
             component = info.provider
@@ -68,6 +70,7 @@ class WidgetHostManager(private val context: Context) {
      * which the user observed to show fresh content when a plain update broadcast did not.
      */
     fun reloadWidget(appWidgetId: Int) {
+        DebugLog.log("widget", "reloadWidget id=$appWidgetId rebind+update")
         // Rebind host first so it is actively listening when the provider pushes RemoteViews.
         runCatching {
             host.stopListening()

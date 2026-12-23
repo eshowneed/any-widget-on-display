@@ -40,7 +40,9 @@ data class MaskWidget(
     // Remembered pinch-zoom/pan of this widget's preview card on the setup screen.
     val previewZoom: Float = 1f,
     val previewPanX: Float = 0f,
-    val previewPanY: Float = 0f
+    val previewPanY: Float = 0f,
+    // Quick zoom on the mask (selected frame). 1.0 = default size set in settings.
+    val maskZoom: Float = 1f
 )
 
 data class MaskPrefs(
@@ -272,7 +274,8 @@ object MaskPrefsRepo {
                             scaleContent = o.optBoolean("scaleContent", true),
                             previewZoom = o.optDouble("previewZoom", 1.0).toFloat().coerceIn(0.5f, 4f),
                             previewPanX = o.optDouble("previewPanX", 0.0).toFloat(),
-                            previewPanY = o.optDouble("previewPanY", 0.0).toFloat()
+                            previewPanY = o.optDouble("previewPanY", 0.0).toFloat(),
+                            maskZoom = o.optDouble("maskZoom", 1.0).toFloat().coerceIn(0.5f, 3f)
                         )
                     )
                 }
@@ -302,6 +305,7 @@ object MaskPrefsRepo {
                     .put("previewZoom", w.previewZoom.toDouble())
                     .put("previewPanX", w.previewPanX.toDouble())
                     .put("previewPanY", w.previewPanY.toDouble())
+                    .put("maskZoom", w.maskZoom.toDouble())
             )
         }
         return arr.toString()
