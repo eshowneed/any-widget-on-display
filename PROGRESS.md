@@ -350,3 +350,26 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 ### Validation / status
 - First CI attempt for this batch failed (run 51215904946 / job 158193730901): SetupScreen.kt:737:57 Unresolved reference: CyanDim.
 - Fix applied locally (CyanDim -> OledPalette.Cyan.copy(alpha = 0.14f)), then rebuild.
+
+## Update (2026-12-23) - compact top/settings reorg + picker preview attempt (local, NOT built)
+
+### User requests addressed (local code)
+- Top area compacted: kept big `ENTER DISPLAY MODE` CTA but removed large headline/body text; moved build/scroll info behind small `i` icon; added compact visible/modules chip.
+- Widget array remains the main section under static top; other settings moved into a collapsed `DISPLAY & POWER` section (burn-in, pixel skip, lock-on-exit, mask controls help) so cards are easier to browse.
+- Instruction/help text hidden behind small `i`/`?` icons (top info, widget-array tip, pixel-skip safety info, mask controls).
+- Picker preview improved: tries multiple preview densities (`loadPreviewImage`) and falls back to `previewImage`; on API 31+ also attempts rendering provider `previewLayout` via `RemoteViews.apply(...)` when no bitmap preview exists; shows "layout preview"/"no provider preview" label.
+- Version bumped locally to `versionCode 21`, `versionName 1.12.0-ui-picker`.
+
+### Pixel-skip safety (answer for user)
+- The app's pixel skip is a **software black-dither overlay** (draws black pixels over the UI). It is **not** hardware pixel shifting/skipping.
+- On OLED, black pixels emit no/very little light, so higher % can reduce power/heat and may reduce static-wear exposure; generally safer than showing full-bright static pixels. Tradeoff: visible grain/dimmed look.
+- It does NOT guarantee burn-in prevention and does NOT replace panel-level protections. Real savings depend on panel/brightness/content.
+
+### Status / blockers
+- NOT built, NOT pushed, NO APK produced (no local Android SDK/Gradle/adb/git/gh auth in this environment). Per project rule, a local APK must be provided after any new APK is produced; none produced this session.
+- Picker parity with system picker is still limited for providers that expose no real preview content (system picker may use different/privileged preview paths or live bound widgets). Device verification needed.
+
+### Files changed
+- `app/src/main/java/com/oled/widgetmask/SetupScreen.kt`
+- `app/build.gradle.kts`
+- `PROGRESS.md`

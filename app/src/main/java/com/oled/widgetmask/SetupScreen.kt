@@ -429,65 +429,53 @@ fun SetupScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
+            var showTopInfo by remember { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(OledPalette.PanelElevated, Color(0xFF07131B))
-                        )
-                    )
-                    .border(1.dp, OledPalette.Border, RoundedCornerShape(20.dp))
-                    .padding(18.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.linearGradient(listOf(OledPalette.PanelElevated, Color(0xFF07131B))))
+                    .border(1.dp, OledPalette.Border, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Column {
-                    Text(
-                        text = "ANY WIDGET. ON DISPLAY.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = OledPalette.Cyan,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Pure-black OLED stage",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Compose your widget array, tune each module, then enter the fullscreen mask.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OledPalette.TextDim
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusChip("$visibleCount VISIBLE", OledPalette.Green)
-                        StatusChip("${widgets.size} MODULES", OledPalette.Violet)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "ANY WIDGET ON DISPLAY",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = OledPalette.Cyan,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusChip("/", OledPalette.Green)
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .border(1.dp, OledPalette.Border, RoundedCornerShape(13.dp))
+                                .clickable { showTopInfo = !showTopInfo },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("i", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim)
+                        }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
                     val ctaEnabled = widgets.isNotEmpty()
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(52.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(
-                                if (ctaEnabled) {
-                                    Brush.horizontalGradient(
-                                        listOf(OledPalette.Cyan, OledPalette.Blue)
-                                    )
-                                } else {
-                                    Brush.horizontalGradient(
-                                        listOf(OledPalette.Panel, OledPalette.Panel)
-                                    )
-                                }
+                                if (ctaEnabled) Brush.horizontalGradient(listOf(OledPalette.Cyan, OledPalette.Blue))
+                                else Brush.horizontalGradient(listOf(OledPalette.Panel, OledPalette.Panel))
                             )
-                            .border(
-                                1.dp,
-                                if (ctaEnabled) OledPalette.Cyan else OledPalette.Border,
-                                RoundedCornerShape(14.dp)
-                            )
+                            .border(1.dp, if (ctaEnabled) OledPalette.Cyan else OledPalette.Border, RoundedCornerShape(14.dp))
                             .clickable(enabled = ctaEnabled, onClick = onEnterMask),
                         contentAlignment = Alignment.Center
                     ) {
@@ -498,32 +486,59 @@ fun SetupScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Build ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · scroll position is remembered",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OledPalette.TextDim
-                    )
+                    if (showTopInfo) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Build  () ? Pure-black OLED mask. Scroll position remembered.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OledPalette.TextDim
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SectionLabel("WIDGET ARRAY")
+                Spacer(Modifier.width(8.dp))
+                StatusChip("", OledPalette.Violet)
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = { openPicker() }) { Text("+ ADD WIDGET") }
+                var showArrayInfo by remember { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .border(1.dp, OledPalette.Border, RoundedCornerShape(12.dp))
+                        .clickable { showArrayInfo = !showArrayInfo },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("?", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim)
+                }
+                Spacer(Modifier.width(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        providers = hostManager.getInstalledProviders()
+                        showPicker = true
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add")
+                }
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Each card shows a live preview. Tap to focus, eye to hide, sliders to tune, trash to remove.",
-                style = MaterialTheme.typography.bodySmall,
-                color = OledPalette.TextDim
-            )
-
-            Spacer(Modifier.height(12.dp))
+            if (showArrayInfo) {
+                Text(
+                    text = "Tap a card to select. Use eye/settings/delete on each card.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OledPalette.TextDim,
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+                )
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -553,206 +568,163 @@ fun SetupScreen(
                 }
 
                 item {
-                    Spacer(Modifier.height(6.dp))
-                    SectionLabel("DISPLAY ENGINE")
                     Spacer(Modifier.height(8.dp))
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = OledPalette.Panel),
-                        shape = RoundedCornerShape(16.dp),
+                    var showMore by remember { mutableStateOf(false) }
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(OledPalette.Panel)
+                            .border(1.dp, OledPalette.Border, RoundedCornerShape(14.dp))
+                            .clickable { showMore = !showMore }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        SectionLabel("DISPLAY & POWER")
+                        Spacer(Modifier.weight(1f))
+                        Text(if (showMore) "Hide" else "Show", style = MaterialTheme.typography.labelSmall, color = OledPalette.Cyan)
+                    }
+                    if (showMore) {
+                        Spacer(Modifier.height(10.dp))
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = OledPalette.Panel),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Burn-in mitigation",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = "Micro-shifts widgets on a timer to reduce static OLED wear.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = OledPalette.TextDim
+                            Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Burn-in mitigation", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text("Micro-shifts widgets on a timer.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                                }
+                                Switch(
+                                    checked = p?.burnInEnabled ?: true,
+                                    onCheckedChange = { checked -> scope.launch { MaskPrefsRepo.setBurnIn(context, checked) } }
                                 )
                             }
-                            Switch(
-                                checked = p?.burnInEnabled ?: true,
-                                onCheckedChange = { checked -> scope.launch { MaskPrefsRepo.setBurnIn(context, checked) } }
-                            )
                         }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = OledPalette.Panel),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                            Text(
-                                text = "Pixel skip (OLED power saver)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                text = "Turns off a percentage of pixels using a black dither pattern. On OLED, black pixels use no power. Higher % saves more but looks grainier.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OledPalette.TextDim
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            val skip = p?.pixelSkipPercent ?: 0
-                            LabeledSlider(
-                                label = "Pixels skipped",
-                                value = skip.toFloat(),
-                                valueText = "$skip%",
-                                valueRange = 0f..75f,
-                                onValueChange = { v ->
-                                    scope.launch { MaskPrefsRepo.setPixelSkipPercent(context, v.roundToInt()) }
-                                }
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(0, 10, 25, 50).forEach { preset ->
-                                    val selectedPreset = skip == preset
-                                    val chipMod = Modifier.weight(1f)
+                        Spacer(Modifier.height(10.dp))
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = OledPalette.Panel),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Pixel skip (OLED saver)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    var showPixelInfo by remember { mutableStateOf(false) }
                                     Box(
-                                        modifier = chipMod
-                                            .height(34.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (selectedPreset) OledPalette.Cyan.copy(alpha = 0.18f) else Color.Transparent)
-                                            .border(1.dp, if (selectedPreset) OledPalette.Cyan else OledPalette.Border, RoundedCornerShape(8.dp))
-                                            .clickable { scope.launch { MaskPrefsRepo.setPixelSkipPercent(context, preset) } },
+                                        modifier = Modifier.size(22.dp).clip(RoundedCornerShape(11.dp)).background(Color.Black.copy(alpha = 0.35f)).border(1.dp, OledPalette.Border, RoundedCornerShape(11.dp)).clickable { showPixelInfo = !showPixelInfo },
                                         contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (preset == 0) "Off" else "$preset%",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (selectedPreset) OledPalette.Cyan else OledPalette.TextDim
-                                        )
-                                    }
+                                    ) { Text("i", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim) }
                                 }
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Text("Preview", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim)
-                            Spacer(Modifier.height(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(72.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF101820))
-                                    .border(1.dp, OledPalette.Border, RoundedCornerShape(10.dp))
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxSize().padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(OledPalette.Cyan))
-                                    Spacer(Modifier.width(12.dp))
-                                    Column {
-                                        Box(Modifier.width(140.dp).height(10.dp).background(Color.White.copy(alpha = 0.9f), RoundedCornerShape(3.dp)))
-                                        Spacer(Modifier.height(8.dp))
-                                        Box(Modifier.width(96.dp).height(8.dp).background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp)))
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    Text("12:45", color = OledPalette.Green, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                val skip = p?.pixelSkipPercent ?: 0
+                                if (showPixelInfo) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "Software black-dither overlay: turns off a % of pixels by drawing black mask pixels. On OLED, black pixels emit no light, so it can reduce power/heat at higher %. It is generally safe (less light = less wear), but it adds visible grain and is NOT the same as panel pixel-shift. Real savings depend on your OLED panel, brightness, and content.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OledPalette.TextDim
+                                    )
                                 }
-                                com.oled.widgetmask.ui.PixelSkipOverlay(percent = skip)
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = OledPalette.Panel),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Lock screen on mask exit",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                LabeledSlider(
+                                    label = "Pixels skipped",
+                                    value = skip.toFloat(),
+                                    valueText = "%",
+                                    valueRange = 0f..75f,
+                                    onValueChange = { v -> scope.launch { MaskPrefsRepo.setPixelSkipPercent(context, v.roundToInt()) } }
                                 )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = "When you leave the mask (back or double-tap), lock the screen. Requires device admin permission once.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = OledPalette.TextDim
-                                )
-                            }
-                            Switch(
-                                checked = p?.lockScreenOnMaskExit ?: false,
-                                onCheckedChange = { checked ->
-                                    scope.launch { MaskPrefsRepo.setLockScreenOnMaskExit(context, checked) }
-                                    if (checked) {
-                                        // Device Admin force-lock uses the normal keyguard; fingerprint normally still works.
-                                        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
-                                        val admin = android.content.ComponentName(context, LockAdminReceiver::class.java)
-                                        if (dpm?.isAdminActive(admin) != true) {
-                                            Toast.makeText(context, "Allow Any Widget on Display device admin to lock the screen on exit.", Toast.LENGTH_LONG).show()
-                                            val intent = android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                                                .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
-                                                .putExtra(
-                                                    android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                                                    "Allow Any Widget on Display to lock the screen when you exit the mask."
-                                                )
-                                            runCatching { context.startActivity(intent) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(0, 10, 25, 50).forEach { preset ->
+                                        val selectedPreset = skip == preset
+                                        Box(
+                                            modifier = Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp))
+                                                .background(if (selectedPreset) OledPalette.Cyan.copy(alpha = 0.18f) else Color.Transparent)
+                                                .border(1.dp, if (selectedPreset) OledPalette.Cyan else OledPalette.Border, RoundedCornerShape(8.dp))
+                                                .clickable { scope.launch { MaskPrefsRepo.setPixelSkipPercent(context, preset) } },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(if (preset == 0) "Off" else "%", style = MaterialTheme.typography.labelMedium, color = if (selectedPreset) OledPalette.Cyan else OledPalette.TextDim)
                                         }
                                     }
                                 }
+                                Spacer(Modifier.height(10.dp))
+                                Text("Preview", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim)
+                                Spacer(Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF101820)).border(1.dp, OledPalette.Border, RoundedCornerShape(10.dp))
+                                ) {
+                                    Row(modifier = Modifier.fillMaxSize().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)).background(OledPalette.Cyan))
+                                        Spacer(Modifier.width(10.dp))
+                                        Column {
+                                            Box(Modifier.width(120.dp).height(9.dp).background(Color.White.copy(alpha = 0.9f), RoundedCornerShape(3.dp)))
+                                            Spacer(Modifier.height(7.dp))
+                                            Box(Modifier.width(84.dp).height(7.dp).background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp)))
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        Text("12:45", color = OledPalette.Green, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                    com.oled.widgetmask.ui.PixelSkipOverlay(percent = skip)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = OledPalette.Panel),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Lock screen on mask exit", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text("Locks when leaving mask (needs device admin).", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                                }
+                                Switch(
+                                    checked = p?.lockScreenOnMaskExit ?: false,
+                                    onCheckedChange = { checked ->
+                                        scope.launch { MaskPrefsRepo.setLockScreenOnMaskExit(context, checked) }
+                                        if (checked) {
+                                            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager
+                                            val admin = android.content.ComponentName(context, LockAdminReceiver::class.java)
+                                            if (dpm?.isAdminActive(admin) != true) {
+                                                Toast.makeText(context, "Allow Any Widget on Display device admin to lock the screen on exit.", Toast.LENGTH_LONG).show()
+                                                val intent = android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                                                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                                                    .putExtra(
+                                                        android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                                        "Allow Any Widget on Display to lock the screen when you exit the mask."
+                                                    )
+                                                runCatching { context.startActivity(intent) }
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        var showMaskHelp by remember { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, OledPalette.Border, RoundedCornerShape(10.dp)).clickable { showMaskHelp = !showMaskHelp }.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.size(20.dp).clip(RoundedCornerShape(10.dp)).background(OledPalette.Cyan.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                                Text("i", style = MaterialTheme.typography.labelSmall, color = OledPalette.Cyan)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (showMaskHelp) "Hide mask controls" else "Mask controls", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                            Spacer(Modifier.weight(1f))
+                            Text(if (showMaskHelp) "^" else "v", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim)
+                        }
+                        if (showMaskHelp) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "View: drag to scroll. Long-press a widget to edit (drag to move, blue handle to resize, red X to remove, double-tap empty space to exit). Tap power icon to lock/turn screen off.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OledPalette.TextDim
                             )
                         }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    var showMaskHelp by remember { mutableStateOf(false) }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, OledPalette.Border, RoundedCornerShape(10.dp))
-                            .clickable { showMaskHelp = !showMaskHelp }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(OledPalette.Cyan.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("i", style = MaterialTheme.typography.labelSmall, color = OledPalette.Cyan)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (showMaskHelp) "Hide mask controls" else "Mask controls (tap for help)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OledPalette.TextDim
-                        )
-                    }
-                    if (showMaskHelp) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Mask: long-press to edit, drag to move, 4 corner handles to resize, frame/scale icons to change resize mode, refresh icon to reload, red X to remove. Tap empty space to lock edit; double-tap to exit.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OledPalette.TextDim
-                        )
                     }
                     Spacer(Modifier.height(28.dp))
                 }
@@ -1293,7 +1265,11 @@ private fun WidgetProviderRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${info.minWidth}dp x ${info.minHeight}dp" + if (previewBitmap == null) " • no provider preview" else "",
+                text = "dp x dp" + when {
+                    previewBitmap != null -> ""
+                    previewLayoutId != 0 -> " ? layout preview"
+                    else -> " ? no provider preview"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = OledPalette.TextDim
             )
