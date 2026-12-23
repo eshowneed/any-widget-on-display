@@ -40,3 +40,5 @@
 - ADD FOR LATER (user 2026-12-23): force reload icon didn't reliably reload widget content; sometimes source app updates content but widget shows old content. Clue: exiting mask then re-entering shows new content. Investigate real sync (ACTION_APPWIDGET_UPDATE with appWidgetIds/component, notifyAppWidgetViewDataChanged, provider refresh, host view rebind/recreate, periodic sync option).
 
 
+- ADD FOR LATER (user 2026-12-23): make `C:\Users\Monib\Documents\Default Project\icon for the app.jpg` the app icon (adaptive `mipmap-anydpi-v26/ic_launcher*.xml` + PNG fallbacks `mipmap-mdpi..xxxhdpi`; keep applicationId).
+

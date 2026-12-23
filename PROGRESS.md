@@ -384,3 +384,13 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 - No successful APK produced from this batch yet, so no local APK downloaded (per rule: only provide local APK after successful run). Pending: confirm run 51282738710 result, download artifact to `latest-apk/` with exact path+SHA256.
 
 - Extra clue (2026-12-23): exiting mask then entering again shows new widget content, but force-reload button does not. Suggests lifecycle/recreation refresh works better than current ACTION_APPWIDGET_UPDATE path; investigate proper provider/appWidgetIds update + notifyAppWidgetViewDataChanged + maybe rebind/recreate on resume path.
+
+### Build GREEN + local APK (2026-12-23)
+- Commit `f8f3fe7` ("Fix SetupScreen compile errors (providers/Add/state/previewLayout)") -> CI run `51285808095` (#178) SUCCESS.
+- Downloaded `oled-widget-mask-debug-apk` via browser-obtained signed artifact URL, extracted to:
+  `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.12.1-ui-picker-fix-v22-run178.apk`
+  SHA256 `B164FF9BE27AF372BD19546BEE830D7589BE0B365F4385E7297BDC75EF31C6F0` (16,440,763 bytes).
+- Device verification still pending: compact top, collapsed Display & Power, info icons, picker previews, preview gestures, reload feedback, pixel skip visible effect.
+
+### User backlog (2026-12-23, keep for later)
+- Make `C:\Users\Monib\Documents\Default Project\icon for the app.jpg` (175,292 bytes) the app icon. Target resources when implemented: `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` (adaptive icon foreground/background) and PNG fallbacks `mipmap-mdpi..xxxhdpi/ic_launcher.png` & `ic_launcher_round.png`. Keep `applicationId` unchanged. Note: current model cannot view the JPG directly, so use the exact file path when implementing.
