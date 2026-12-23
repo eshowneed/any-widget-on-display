@@ -1,4 +1,22 @@
-﻿# PROGRESS
+# PROGRESS
+
+## Investigation (2026-12-22) — fingerprint-friendly lock without Play Protect
+- User asked why v18 lock-on-exit asks for PIN/password instead of fingerprint, and whether power-button-style locking is possible without triggering Play Protect.
+- Root cause confirmed from official `DevicePolicyManager.lockNow()` docs: "After this method is called, the device must be unlocked using strong authentication (PIN, pattern, or password)." So `lockNow()` can NEVER keep fingerprint unlock, regardless of flags/policies.
+- Public Android APIs for instant power-button-style lock: only `AccessibilityService.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)` (declares `BIND_ACCESSIBILITY_SERVICE` → Play Protect blocks sideloaded APKs), hidden signature-permission APIs (`PowerManager.goToSleep`, `InputManager.injectInputEvent` for KEYCODE_POWER), or root. None usable by a normal sideloaded app.
+- Best Play Protect-safe approximation found: temporarily lower `Settings.System.SCREEN_OFF_TIMEOUT` (requires `WRITE_SETTINGS`, user-grantable special permission, no Play Protect block) to minimum and clear `FLAG_KEEP_SCREEN_ON`, letting the screen turn off by normal inactivity timeout (~10s AOSP `config_minimumScreenOffTimeout = 10000`, OEM-dependent) so the normal keyguard appears and fingerprint unlock works; restore original timeout when reopening mask. No Device Admin or Accessibility needed. Tradeoff: ~10s delay, not instant.
+- No code change made yet; awaiting user's choice on implementing the timeout-based normal lock (or keeping `lockNow()` / disabling lock-on-exit).
+
+## Current status (2026-12-22) - v18 Play Protect-safe build (LATEST)
+- **Latest green APK (local, give to user for testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.10.2-playprotect-v18-run169.apk`
+  - SHA256: `8FC15BDF89DADC61B658B4018C7DAC9CCF9EF83459E8C96EC8474E0CAB7E43FE`
+  - Size: `16384503` bytes
+  - Version: `versionCode 18` / `1.10.2-playprotect`
+  - CI: GitHub Actions `Build Debug APK` run **51002288276** SUCCESS (commit `21462bc`) https://github.com/eshowneed/any-widget-on-display/actions/runs/51002288276
+- **Play Protect issue (v17) + fix (v18):** User reported "App blocked to protect your device / Google Play Protect" when installing v17 (`any-widget-on-display-1.10.1-fixes-v17-run166.apk`). Cause: v17 declared `LockAccessibilityService` (`BIND_ACCESSIBILITY_SERVICE`) for fingerprint-friendly lock-on-exit; Play Protect enhanced fraud protection blocks internet-sideloaded APKs declaring Accessibility/SMS/notification-listener permissions (no normal user override for this specific block). Fix in v18: removed AccessibilityService declaration from manifest (no `BIND_ACCESSIBILITY_SERVICE`), switched lock-on-exit to Device Admin force-lock (`DevicePolicyManager.lockNow()` via existing `LockAdminReceiver`, `force-lock` only / normal keyguard so fingerprint should still work). SetupScreen now prompts for Device Admin activation; MaskActivity uses Device Admin for all exit paths (back, double-tap, home/recents/onStop/onDestroy). Commits: `5c47442`, `ce93fa2`, `21462bc`.
+- **v17 (superseded, Play Protect-blocked):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.10.1-fixes-v17-run166.apk` (SHA256 `34FABB3B9BFF6E1F207943C9A9BB23D644CD7EC160DC9C7C4710C3539E46A499`, run 50947668641, commit `a980832`).
+- **Still pending (device verification):** v18 install on device (confirm Play Protect hard block is gone); lock-on-exit works after enabling Device Admin and fingerprint unlock still works on this device/OEM; preview/crop parity (main/settings/crop/mask); 2 mask scale icons (frame vs content) + persistence; force reload best-effort; delete confirmation; double-tap/back/home/recents exit lock behavior; burn-in nudge.
+- **Known notes:** unused `LockAccessibilityService.kt` / `res/xml/accessibility_lock.xml` remain in repo but are NOT declared in manifest (harmless). `lock_accessibility_description` string retained for legacy resource compatibility. Local PROGRESS.md updated; remote PROGRESS.md upload was attempted but not re-verified.
 
 ## Work in progress (2026-12-18) — picker / mask X / crop / widget styling
 - User request: organize widget picker, add X on long-pressed widget in mask to remove, support cropping a widget to an exact visible region, add best-effort force-transparent background and force-white text.
@@ -202,3 +220,107 @@
   - MaskActivity.kt:279 Unresolved reference: requestUpdate in #149 only because WidgetHostManager.kt was not pushed until #150; resolved by subsequent push.
 - Added user note: some widgets do not update content each minute; added manual refresh icon ↻ on mask frame (best-effort: provider must respond to ACTION_APPWIDGET_UPDATE). This does not implement 1-minute auto-sync (still backlog).
 - Next: push fixed SetupScreen.kt, wait for green CI, download APK, report exact local path + SHA256, then update PROGRESS with final status.
+
+### Local fix pass (2026-12-21, not pushed / no CI / no APK)
+- User-reported issues: widget settings not accurate vs mask; mask scale-type/force-reload buttons not working (wanted 2 scale icons: frame-only + scale-content); main-page previews not showing full widget; live preview/crop editor shows different view than mask; add option to lock screen on mask exit.
+- Code fixes (local only):
+  - SetupScreen.kt WidgetPreview: rewrote to match MaskActivity rendering (host laid out at provider native min size, apply scaleContent frame-vs-content scaling, apply crop zoom+translate, then uniformly fit frame into preview). Added pplyCrop so Live Preview shows real cropped result (crop tab disables double-crop). Should fix main-page + settings preview mismatch/incomplete rendering.
+  - SetupScreen.kt crop editor: now uses provider native base size + scaleContent and same scaling basis as mask (crop frame overlay math unchanged).
+  - MaskActivity.kt: replaced single resize indicator with 2 scale-mode toggle icons (CropFree = frame only, ZoomIn = scale content) + refresh icon; wired onToggleScaleContent to persist via MaskPrefsRepo.updateWidget. Refresh remains best-effort (ACTION_APPWIDGET_UPDATE broadcast) — some providers ignore it.
+  - Lock-on-exit option: added MaskPrefs.lockScreenOnMaskExit (default false, persisted), Setup toggle in DISPLAY ENGINE, and MaskActivity exit path (back/double-tap) locks screen when enabled. Uses DevicePolicyManager; prompts to enable Device Admin once (LockAdminReceiver + es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock silently without admin/privilege.
+  - pp/build.gradle.kts: bumped to versionCode 16 / 1.10-mask-fixes.
+- Files changed: pp/src/main/java/com/oled/widgetmask/SetupScreen.kt, pp/src/main/java/com/oled/widgetmask/MaskActivity.kt, pp/src/main/java/com/oled/widgetmask/widget/MaskPrefs.kt, pp/src/main/java/com/oled/widgetmask/widget/WidgetHostManager.kt (read only), pp/src/main/java/com/oled/widgetmask/LockAdminReceiver.kt (new), pp/src/main/res/xml/device_admin_lock.xml (new), pp/src/main/AndroidManifest.xml, pp/build.gradle.kts, PROGRESS.md.
+- Validation: NOT built (no Android SDK/Gradle/adb here). NOT pushed to GitHub. No CI run, no APK produced/downloaded. Per AGENTS rule, no local APK path to report yet.
+- Pending/risks: need compile check via GitHub Actions, then download APK artifact and report exact local path+SHA256. Device verify: preview matches mask, crop editor matches mask, scale icons toggle works, refresh works for providers that accept update broadcast, lock-on-exit prompts for admin then locks on next exit.
+
+### GitHub push/CI attempt (2026-12-21, in progress - build broken)
+- Pushed via browser upload (GitHub web): commit e85bf5806ea3f2746601a6d766af597c6431804a "Fix mask previews, scale/refresh controls, lock-on-exit option" (files: MaskActivity.kt, SetupScreen.kt, LockAdminReceiver.kt).
+- CI: Build Debug APK run #154 / actions run **50924206311** (https://github.com/eshowneed/any-widget-on-display/actions/runs/50924206311) for e85bf58 **FAILED** (job 157200175541, step Build debug APK). Logs not downloadable via API without admin; needs inspection in Actions UI.
+- Likely cause (confirmed by raw remote check): follow-up uploads did NOT land as commits. Remote main still missing the matching changes in: pp/src/main/java/com/oled/widgetmask/widget/MaskPrefs.kt (no lockScreenOnMaskExit / setter), pp/src/main/AndroidManifest.xml (no LockAdminReceiver), pp/src/main/res/xml/device_admin_lock.xml (404), pp/build.gradle.kts (still versionCode 15 / 1.9-ui-fixes). SetupScreen.kt/MaskActivity.kt on remote reference lockScreenOnMaskExit + setLockScreenOnMaskExit, so compile should fail until MaskPrefs/manifest/xml/build.gradle are committed.
+- Not done yet: re-upload the 4 missing files + confirm commits, re-run/trigger CI, wait for green, download APK artifact, report exact local APK path + SHA256. Per AGENTS rule, no local APK path can be reported until a green CI artifact is downloaded.
+- Local source of truth for the intended fix is in workspace files listed above (all present locally).
+
+### CI green + APK downloaded (2026-12-21)
+- Final code commit on main: 16fcbe ("Bump versionCode 16 / 1.10-mask-fixes"). Prior commits in same fix batch: e85bf58, c1bb092, 120b7e4, e3d5165.
+- GitHub Actions Build Debug APK run **#155** / ID **50929159827** for 16fcbe: **SUCCESS**. https://github.com/eshowneed/any-widget-on-display/actions/runs/50929159827
+- APK artifact: oled-widget-mask-debug-apk (artifact id 17492831616, digest sha256:ff6b1a80d5170e38d2d9ddb22635a781d27da82a908952aabad19f9c145a4e34).
+- Downloaded locally (nightly.link) and extracted.
+- Local APK (give this to user for testing): C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.10-mask-fixes-v16-debug.apk
+- APK size: 16383387 bytes. SHA256: 9E514ECD5FE50A04DAB34FB17044C12832EFFAEC60D904C1B2B3FE8F26FE6DC4.
+- Not device-verified here (no adb/device). Needs on-device check: preview matches mask (main page + settings live preview + crop editor), crop tab no longer double-crops preview, 2 scale icons toggle frame-only vs scale-content and persist, refresh button sends best-effort provider update (some providers may ignore), lock-on-exit toggle prompts for Device Admin once then locks on back/double-tap exit.
+
+### Follow-up fixes (local, to build) - 2026-12-21
+- User reported after v16: (1) widget card previews in main page show only parts of widget; (2) lock screen asks for password instead of fingerprint; (3) X delete in mask frame has no confirm; (4) lock worked via back button but double-tap only after touching/checking a widget frame; (5) lock should trigger however user leaves mask (any button/gesture); (6) make sure burn-in mitigation works properly.
+- Fixes applied locally:
+  - SetupScreen.kt WidgetPreview: render using mask-exact math (host at provider native base size, frame = configured size, scaleContent scales content-to-frame, crop zoom+translate, then fit frame to preview). This avoids partial/min-layout rendering in card previews.
+  - MaskActivity.kt: added delete confirmation AlertDialog for mask-frame X (pendingRemoveId).
+  - MaskActivity.kt: double-tap now also exits from widget overlay in view/edit modes (not only empty background), and all exits route through exitMask() so lock-on-exit applies.
+  - Lock-on-exit made more reliable: added LockAccessibilityService (GLOBAL_ACTION_LOCK_SCREEN) + manifest/service xml/string; preferred over Device Admin because it behaves like power-button lock (fingerprint unlock remains). Setup switch now prompts to enable accessibility service. MaskActivity also attempts lock in onStop when leaving by home/recents/gesture and uses a guarded lockAndFinish.
+  - Burn-in: verified existing logic (timer increments nudgeIndex when enabled, interval clamped 15-600s, small horizontal/vertical nudge applied only when enabled). No code change needed; needs device confirmation.
+- Version bump local: 17 / 1.10.1-fixes.
+- Pending now: push to GitHub, run CI, download APK, report exact local APK path + SHA256.
+
+### v17 push status (2026-12-21)
+- Local fixes for v17: main-page card preview renders full frame (frame-sized host + crop+fit), mask X delete shows confirmation dialog, double-tap exit works over widget overlays (routes through exitMask), lock-on-exit uses AccessibilityService GLOBAL_ACTION_LOCK_SCREEN (fingerprint-friendly, power-button style) instead of Device Admin lockNow fallback; prompts to enable accessibility service; also attempts lock on onStop when leaving by home/recents/gesture. Burn-in logic verified in code (enabled timer + nudge applied) but not device-verified.
+- Remote main contains key files for this batch (MaskActivity/SetupScreen/LockAccessibilityService/manifest/strings/xml/build.gradle bumped to 17/1.10.1-fixes). Latest commit seen: 3c7543e; CI run 50941133658 for 3c7543e failed. Need a fresh green CI run and then download APK.
+
+- 2026-12-22 01:15: Investigated failed run 50941797864 (3d51cb1). GitHub logs not accessible unauthenticated; found local compile-risk bug in MaskActivity.kt (p referenced before declaration in burn-in LaunchedEffect). Fixed locally (moved val p = prefs above nudgeIndex/LaunchedEffect). Preparing upload+commit for rebuild.
+
+- 2026-12-22 01:45: Fixed CI compile error from run 50946571464 (b2c7071): MaskActivity.kt referenced exitMask inside MaskWidgetItem scope. Added onExitMask parameter and passed exitMask from MaskScreen; replaced both double-tap exitMask() calls. Local file fixed; uploading to main now.
+
+- 2026-12-22 01:46: Pushed fix a980832 (exitMask scope compile error in MaskWidgetItem). CI run 50947668641 in_progress. Waiting for result before downloading APK.
+
+- 2026-12-22 01:52: Green CI achieved for v17 fix chain. Final commit a980832 (Fix MaskActivity exitMask scope compile error) fixed compile errors from b2c7071 (unresolved exitMask at MaskActivity.kt:519/531) by passing onExitMask into MaskWidgetItem. CI run 50947668641 (Build Debug APK) SUCCESS for a980832: https://github.com/eshowneed/any-widget-on-display/actions/runs/50947668641. APK artifact downloaded via nightly.link and copied locally.
+- Local APK (v17, run 166 / commit a980832): C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.10.1-fixes-v17-run166.apk (SHA256 to be recorded in chat; see shell output). VersionCode 17 / versionName 1.10.1-fixes.
+- Status: device verification still pending for all reported fixes (preview/crop parity, frame-vs-content scale controls, force reload, full-widget previews, lock-on-exit on all exit paths including double-tap/home/recents, fingerprint-friendly accessibility lock, delete confirmation, burn-in nudge). Accessibility lock requires enabling "Any Widget on Display" accessibility service on device.
+
+### Play Protect install block investigation + v18 fix (2026-12-22 07:35)
+- User reported Google Play Protect: "app blocked to protect your device" when installing v17 APK.
+- Root cause: Google Play Protect enhanced fraud protection automatically blocks internet-sideloaded APKs that declare BIND_ACCESSIBILITY_SERVICE (AccessibilityService), alongside SMS/notification-listener permissions. v17 added LockAccessibilityService for fingerprint-friendly GLOBAL_ACTION_LOCK_SCREEN. There is no user override for this specific block; removing the accessibility service declaration is required for a sideloadable APK.
+- Decision for v18 (versionCode 18 / 1.10.2-playprotect): remove .LockAccessibilityService <service> declaration from AndroidManifest.xml (no BIND_ACCESSIBILITY_SERVICE in merged manifest); restore Device Admin force-lock (DevicePolicyManager.lockNow via existing LockAdminReceiver, policy only <force-lock/>, no keyguard restrictions, so normal fingerprint keyguard is used). SetupScreen lock toggle prompts ACTION_ADD_DEVICE_ADMIN; MaskActivity uses isDeviceAdminActive()/lockNow() and prompts accordingly. All lock-on-exit paths (back, double-tap, home/recents/onStop, onDestroy) retained.
+- Note: unused LockAccessibilityService.kt and res/xml/accessibility_lock.xml left on remote (harmless: not declared in manifest); string resource retained so legacy XML still compiles.
+- Pending: push v18 files to main, get green CI, download local APK.
+
+- 2026-12-22 07:39: Pushed v18 commits to main: 5c47442 (remove accessibility service declaration), ce93fa2 (Device Admin force-lock in MaskActivity/SetupScreen), 21462bc (versionCode 18 / 1.10.2-playprotect). CI runs 51001845241 and 51001985135 both green; final run 51002288276 in progress. Waiting for green APK to download.
+
+- 2026-12-22 07:41: v18 Play Protect-safe APK ready: C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.10.2-playprotect-v18-run169.apk (SHA256 8FC15BDF89DADC61B658B4018C7DAC9CCF9EF83459E8C96EC8474E0CAB7E43FE), from green CI run 51002288276 (21462bc, versionCode 18 / 1.10.2-playprotect). No BIND_ACCESSIBILITY_SERVICE in manifest; lock-on-exit uses Device Admin force-lock. Pending: user install test + on-device verification.
+## Update (2026-12-22) — UI/control fixes + preview interaction + pixel-skip + compat (local, NOT built)
+
+### User requests
+- Widget control: clicking Crop/Style changed button names and other button text wrapped/split into two lines.
+- App should run on different Android versions (including older ones) and different brands (not only Samsung).
+- Add idea: skip pixels on screen to save energy, with % control and an example preview.
+- Widget picker: some widgets show only app icon, not real shape.
+- Main-page widget preview should support move/zoom in/out in that small preview screen.
+
+### Changes made (local workspace only)
+- `app/src/main/java/com/oled/widgetmask/SetupScreen.kt`
+  - Replaced Layout/Crop/Style Material buttons with fixed-height custom tab chips (single line, no wrap/ellipsis) to prevent label/name wrapping/changing layout.
+  - Replaced resize-mode Button/OutlinedButton row with fixed-height `ResizeModeChip` custom controls (stable labels/icons).
+  - `WidgetPreview`: added `interactive` mode (pinch zoom 1x..4x, drag pan, double-tap reset) and hint overlay; used for selected widget card preview and Live Preview in settings.
+  - Widget picker previews: now try `loadPreviewImage(DENSITY_HIGH)` then fallback to `info.previewImage` drawable; preview box uses widget aspect ratio; shows "no provider preview" when provider has none.
+- `app/src/main/java/com/oled/widgetmask/ui/PixelSkipOverlay.kt` (new)
+  - Draws a black 8x8 Bayer dither overlay (0-75%) over content. On OLED black pixels are off, so this reduces lit-pixel ratio (power-saving visual mode). Includes no-op at 0%.
+- `app/src/main/java/com/oled/widgetmask/widget/MaskPrefs.kt`
+  - Added persisted `pixelSkipPercent` (0-75, default 0) + setter.
+- `app/src/main/java/com/oled/widgetmask/SetupScreen.kt` (Display Engine)
+  - Added "Pixel skip (OLED power saver)" slider/presets (Off/10/25/50) + small example preview showing the dither effect.
+- `app/src/main/java/com/oled/widgetmask/MaskActivity.kt` / `overlay/MaskOverlayService.kt`
+  - Apply `PixelSkipOverlay` over the mask/overlay when enabled.
+- `app/src/main/res/mipmap-*/ic_launcher*.png` (new)
+  - Added legacy PNG launcher icons (mdpi..xxxhdpi) for pre-26 / non-adaptive cases.
+- `app/build.gradle.kts`
+  - Bumped `versionCode 18 -> 19`, `versionName 1.10.2-playprotect -> 1.11-preview-compat`.
+  - Lowered `minSdk 26 -> 24` for older-device compatibility (adaptive icon still present for API 26+; PNG fallback added; existing API guards kept).
+
+### Validation / status
+- **NOT built** (no local Android SDK/Gradle/JDK toolchain, no adb). No CI run triggered (no git/gh CLI/auth in this environment).
+- **No APK produced/downloaded** in this session, so no local APK path to provide per AGENTS rule.
+- Static checks done: PowerShell file reads + targeted searches; verified minSdk/version lines and key insertions. Runtime/device verification still required.
+
+### Risks / notes
+- Pixel skip is a software dither overlay (black masked pixels), not hardware scanout skipping; effect/power savings depend on OLED panel and brightness.
+- Some widget providers do not supply a preview image; picker now falls back better but cannot invent a real preview without rendering the provider.
+- minSdk lowered to 24: compile/CI must confirm no API-26-only calls remain (overlay code already guards VERSION_CODES.O). Needs real-device checks on older Android/OEMs.
+- "Works on different brands" depends on OEM widget/provider behavior; no Samsung-only API was added, but cannot be proven without devices.
+- Still backlog (unchanged): 1-minute widget auto-sync; Arabic localization; RTL crop/scale polish; overlay crop/zoom parity.

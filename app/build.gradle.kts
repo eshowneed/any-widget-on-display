@@ -1,4 +1,4 @@
-plugins {
+﻿plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "com.oled.widgetmask"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 34
-        versionCode = 18
-        versionName = "1.10.2-playprotect"
+        versionCode = 19
+        versionName = "1.11-preview-compat"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -86,3 +86,4 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+

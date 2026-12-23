@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.oled.widgetmask.ui.theme.OledWidgetMaskTheme
+import com.oled.widgetmask.ui.PixelSkipOverlay
 import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.MaskWidget
 import com.oled.widgetmask.widget.WidgetHostManager
@@ -226,6 +227,7 @@ private fun MaskScreen(
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var editMode by remember { mutableStateOf(false) }
     var pendingRemoveId by remember { mutableStateOf<Long?>(null) }
+    val refreshNonces = remember { androidx.compose.runtime.mutableStateMapOf<Long, Int>() }
 
     LaunchedEffect(widgets.map { it.id to it.visible }) {
         if (selectedId != null && widgets.none { it.id == selectedId && it.visible }) selectedId = null
@@ -372,6 +374,7 @@ private fun MaskScreen(
                                 onRemove = { pendingRemoveId = widget.id },
                                 onRefresh = {
                                     hostManager.requestUpdate(widget.appWidgetId)
+                                    refreshNonces[widget.id] = (refreshNonces[widget.id] ?: 0) + 1
                                 },
                                 onToggleScaleContent = {
                                     scope.launch {
@@ -380,11 +383,15 @@ private fun MaskScreen(
                                         }
                                     }
                                 },
-                                onExitMask = exitMask
+                                onExitMask = exitMask,
+                                refreshNonce = refreshNonces[widget.id] ?: 0
                             )
                         }
                     }
                 }
+
+                // OLED power saver: black dither mask over the whole display.
+                PixelSkipOverlay(percent = p?.pixelSkipPercent ?: 0)
             }
         }
     }
@@ -404,7 +411,8 @@ private fun BoxScope.MaskWidgetItem(
     onRemove: () -> Unit,
     onRefresh: () -> Unit,
     onToggleScaleContent: () -> Unit,
-    onExitMask: () -> Unit
+    onExitMask: () -> Unit,
+    refreshNonce: Int = 0
 ) {
     val density = LocalDensity.current
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
@@ -413,7 +421,7 @@ private fun BoxScope.MaskWidgetItem(
     // staying at their original sp size inside a bigger empty box.
     val baseWidth = info?.minWidth?.coerceAtLeast(120) ?: widget.widthDp
     val baseHeight = info?.minHeight?.coerceAtLeast(80) ?: widget.heightDp
-    val hostView = remember(widget.appWidgetId, baseWidth, baseHeight) {
+    val hostView = remember(widget.appWidgetId, baseWidth, baseHeight, refreshNonce) {
         info?.let { hostManager.createHostView(it, widget.appWidgetId, baseWidth, baseHeight) }
     }
 

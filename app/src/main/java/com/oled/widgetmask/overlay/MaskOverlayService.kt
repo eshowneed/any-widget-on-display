@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.NotificationCompat
+import com.oled.widgetmask.ui.PixelSkipOverlay
 import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.WidgetHostManager
 import kotlinx.coroutines.delay
@@ -132,6 +133,8 @@ class MaskOverlayService : Service() {
                             }
                         }
                     }
+
+                    PixelSkipOverlay(percent = p?.pixelSkipPercent ?: 0)
                 }
             }
         }

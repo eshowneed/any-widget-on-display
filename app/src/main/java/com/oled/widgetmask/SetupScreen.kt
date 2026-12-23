@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -594,6 +596,88 @@ fun SetupScreen(
                             .fillMaxWidth()
                             .border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
                     ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                            Text(
+                                text = "Pixel skip (OLED power saver)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = "Turns off a percentage of pixels using a black dither pattern. On OLED, black pixels use no power. Higher % saves more but looks grainier.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OledPalette.TextDim
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            val skip = p?.pixelSkipPercent ?: 0
+                            LabeledSlider(
+                                label = "Pixels skipped",
+                                value = skip.toFloat(),
+                                valueText = "$skip%",
+                                valueRange = 0f..75f,
+                                onValueChange = { v ->
+                                    scope.launch { MaskPrefsRepo.setPixelSkipPercent(context, v.roundToInt()) }
+                                }
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(0, 10, 25, 50).forEach { preset ->
+                                    val selectedPreset = skip == preset
+                                    val chipMod = Modifier.weight(1f)
+                                    Box(
+                                        modifier = chipMod
+                                            .height(34.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (selectedPreset) OledPalette.Cyan.copy(alpha = 0.18f) else Color.Transparent)
+                                            .border(1.dp, if (selectedPreset) OledPalette.Cyan else OledPalette.Border, RoundedCornerShape(8.dp))
+                                            .clickable { scope.launch { MaskPrefsRepo.setPixelSkipPercent(context, preset) } },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (preset == 0) "Off" else "$preset%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selectedPreset) OledPalette.Cyan else OledPalette.TextDim
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text("Preview", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim)
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(72.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF101820))
+                                    .border(1.dp, OledPalette.Border, RoundedCornerShape(10.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(OledPalette.Cyan))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Box(Modifier.width(140.dp).height(10.dp).background(Color.White.copy(alpha = 0.9f), RoundedCornerShape(3.dp)))
+                                        Spacer(Modifier.height(8.dp))
+                                        Box(Modifier.width(96.dp).height(8.dp).background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp)))
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Text("12:45", color = OledPalette.Green, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                                com.oled.widgetmask.ui.PixelSkipOverlay(percent = skip)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = OledPalette.Panel),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -698,7 +782,12 @@ private fun WidgetRow(
                     .border(1.dp, OledPalette.Border, RoundedCornerShape(12.dp))
                     .alpha(if (widget.visible) 1f else 0.35f)
             ) {
-                WidgetPreview(widget = widget, hostManager = hostManager, modifier = Modifier.fillMaxSize())
+                WidgetPreview(
+                    widget = widget,
+                    hostManager = hostManager,
+                    modifier = Modifier.fillMaxSize(),
+                    interactive = selected
+                )
             }
 
             Spacer(Modifier.width(12.dp))
@@ -773,10 +862,16 @@ private fun WidgetPreview(
     hostManager: WidgetHostManager,
     modifier: Modifier = Modifier,
     showCropOutline: Boolean = false,
-    applyCrop: Boolean = true
+    applyCrop: Boolean = true,
+    interactive: Boolean = false
 ) {
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
+    var userZoom by remember(widget.id) { mutableStateOf(1f) }
+    var panX by remember(widget.id) { mutableStateOf(0f) }
+    var panY by remember(widget.id) { mutableStateOf(0f) }
+
     BoxWithConstraints(modifier = modifier.clipToBounds().background(Color.Black)) {
+        val pxPerDp = LocalDensity.current.density
         if (info == null || maxWidth < 40.dp || maxHeight < 32.dp) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
@@ -805,7 +900,28 @@ private fun WidgetPreview(
             val effCropX = if (useCrop) cropX else 0f
             val effCropY = if (useCrop) cropY else 0f
 
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val maxPanX = (frameW * fit * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
+            val maxPanY = (frameH * fit * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
+            val clampedPanX = panX.coerceIn(-maxPanX, maxPanX)
+            val clampedPanY = panY.coerceIn(-maxPanY, maxPanY)
+
+            val gestureModifier = if (interactive) {
+                Modifier.pointerInput(widget.id, maxWidth, maxHeight) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        userZoom = (userZoom * zoom).coerceIn(1f, 4f)
+                        val limitX = (frameW * fit * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
+                        val limitY = (frameH * fit * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
+                        panX = (panX + pan.x).coerceIn(-limitX, limitX)
+                        panY = (panY + pan.y).coerceIn(-limitY, limitY)
+                    }
+                }.pointerInput(widget.id) {
+                    detectTapGestures(onDoubleTap = {
+                        userZoom = 1f; panX = 0f; panY = 0f
+                    })
+                }
+            } else Modifier
+
+            Box(Modifier.fillMaxSize().then(gestureModifier), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
                         .size((frameW * fit).dp, (frameH * fit).dp)
@@ -835,12 +951,12 @@ private fun WidgetPreview(
                             .size(frameW.dp, frameH.dp)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(0f, 0f)
-                                val sx = fit / effCropW
-                                val sy = fit / effCropH
+                                val sx = fit / effCropW * userZoom
+                                val sy = fit / effCropH * userZoom
                                 scaleX = sx
                                 scaleY = sy
-                                translationX = -effCropX * size.width * sx
-                                translationY = -effCropY * size.height * sy
+                                translationX = -effCropX * size.width * sx + clampedPanX
+                                translationY = -effCropY * size.height * sy + clampedPanY
                             }
                     )
                     if (showCropOutline && !applyCrop && (cropX > 0f || cropY > 0f || cropW < 1f || cropH < 1f)) {
@@ -855,6 +971,18 @@ private fun WidgetPreview(
                                 .border(1.dp, OledPalette.Cyan)
                         )
                     }
+                }
+                if (interactive) {
+                    Text(
+                        text = if (userZoom > 1.01f) "pinch/drag · double-tap reset" else "pinch to zoom · drag to pan",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OledPalette.TextDim.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 4.dp)
+                            .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
                 }
             }
         }
@@ -922,6 +1050,44 @@ private fun LabeledSlider(
             )
         }
         Slider(value = value, onValueChange = onValueChange, valueRange = valueRange)
+    }
+}
+
+@Composable
+private fun ResizeModeChip(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val bg = if (selected) OledPalette.Cyan.copy(alpha = 0.18f) else Color.Transparent
+    val border = if (selected) OledPalette.Cyan else OledPalette.Border
+    val content = if (selected) OledPalette.Cyan else OledPalette.TextDim
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium,
+                color = content,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
     }
 }
 
@@ -1021,18 +1187,24 @@ private fun WidgetProviderRow(
     val label = remember(info.provider) { providerLabel(context, info) }
     val description = remember(info.provider) { providerDescription(info) }
     val iconBitmap = remember(info.provider) {
-        val drawable = info.loadIcon(context, android.util.DisplayMetrics.DENSITY_DEFAULT)
+        val drawable = runCatching { info.loadIcon(context, android.util.DisplayMetrics.DENSITY_HIGH) }.getOrNull()
             ?: runCatching { pm.getApplicationIcon(info.provider.packageName) }.getOrNull()
-        drawable?.toBitmap(width = 96, height = 96)?.asImageBitmap()
+        drawable?.toBitmap(width = 128, height = 128)?.asImageBitmap()
     }
     val previewBitmap = remember(info.provider) {
-        val previewDrawable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            runCatching { info.loadPreviewImage(context, android.util.DisplayMetrics.DENSITY_DEFAULT) }.getOrNull()
-        } else {
-            null
-        }
+        val previewDrawable = runCatching { info.loadPreviewImage(context, android.util.DisplayMetrics.DENSITY_HIGH) }.getOrNull()
+            ?: runCatching {
+                @Suppress("DEPRECATION")
+                if (info.previewImage != 0) pm.getDrawable(info.provider.packageName, info.previewImage, null) else null
+            }.getOrNull()
         previewDrawable?.toBitmap()?.asImageBitmap()
     }
+
+    val aspect = remember(info.minWidth, info.minHeight) {
+        (info.minWidth.coerceAtLeast(1).toFloat() / info.minHeight.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 2.2f)
+    }
+    val previewW = 112.dp
+    val previewH = (112f / aspect).coerceIn(56f, 96f).dp
 
     Row(
         modifier = Modifier
@@ -1041,24 +1213,33 @@ private fun WidgetProviderRow(
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (previewBitmap != null) {
-            Image(
-                bitmap = previewBitmap,
-                contentDescription = label,
-                modifier = Modifier.size(width = 96.dp, height = 64.dp)
-            )
-        } else if (iconBitmap != null) {
-            Image(
-                bitmap = iconBitmap,
-                contentDescription = label,
-                modifier = Modifier.size(48.dp)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .padding(4.dp)
-            )
+        Box(
+            modifier = Modifier
+                .size(previewW, previewH)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black)
+                .border(1.dp, OledPalette.Border, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                previewBitmap != null -> {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = label,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                iconBitmap != null -> {
+                    Image(
+                        bitmap = iconBitmap,
+                        contentDescription = label,
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+                else -> {
+                    Text("?", color = OledPalette.TextDim)
+                }
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1070,8 +1251,9 @@ private fun WidgetProviderRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${info.minWidth}dp x ${info.minHeight}dp",
-                style = MaterialTheme.typography.labelSmall
+                text = "${info.minWidth}dp x ${info.minHeight}dp" + if (previewBitmap == null) " • no provider preview" else "",
+                style = MaterialTheme.typography.labelSmall,
+                color = OledPalette.TextDim
             )
         }
     }
@@ -1150,35 +1332,41 @@ private fun WidgetSettingsDialog(
                         hostManager = hostManager,
                         modifier = Modifier.fillMaxSize(),
                         showCropOutline = true,
-                        applyCrop = tab != 1
+                        applyCrop = tab != 1,
+                        interactive = true
                     )
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val tabs = listOf("Layout", "Crop", "Style")
-                    tabs.forEachIndexed { index, label ->
-                        val modifier = Modifier.weight(1f)
-                        val text = @Composable {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Layout", "Crop", "Style").forEachIndexed { index, label ->
+                        val selected = tab == index
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) OledPalette.Cyan else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (selected) OledPalette.Cyan else OledPalette.Border,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { tab = index },
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
                                 text = label,
                                 maxLines = 1,
                                 softWrap = false,
-                                style = MaterialTheme.typography.labelMedium
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) Color.Black else OledPalette.TextDim,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             )
-                        }
-                        if (tab == index) {
-                            Button(
-                                onClick = { tab = index },
-                                modifier = modifier,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                            ) { text() }
-                        } else {
-                            OutlinedButton(
-                                onClick = { tab = index },
-                                modifier = modifier,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                            ) { text() }
                         }
                     }
                 }
@@ -1216,35 +1404,21 @@ private fun WidgetSettingsDialog(
                             color = OledPalette.TextDim
                         )
                         Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val frameModifier = Modifier.weight(1f)
-                            if (!scaleContent) {
-                                Button(onClick = { scaleContent = false }, modifier = frameModifier) {
-                                    Icon(Icons.Filled.CropFree, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Frame only")
-                                }
-                            } else {
-                                OutlinedButton(onClick = { scaleContent = false }, modifier = frameModifier) {
-                                    Icon(Icons.Filled.CropFree, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Frame only")
-                                }
-                            }
-                            val scaleModifier = Modifier.weight(1f)
-                            if (scaleContent) {
-                                Button(onClick = { scaleContent = true }, modifier = scaleModifier) {
-                                    Icon(Icons.Filled.ZoomIn, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Scale content")
-                                }
-                            } else {
-                                OutlinedButton(onClick = { scaleContent = true }, modifier = scaleModifier) {
-                                    Icon(Icons.Filled.ZoomIn, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Scale content")
-                                }
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            ResizeModeChip(
+                                selected = !scaleContent,
+                                icon = Icons.Filled.CropFree,
+                                label = "Frame only",
+                                modifier = Modifier.weight(1f),
+                                onClick = { scaleContent = false }
+                            )
+                            ResizeModeChip(
+                                selected = scaleContent,
+                                icon = Icons.Filled.ZoomIn,
+                                label = "Scale content",
+                                modifier = Modifier.weight(1f),
+                                onClick = { scaleContent = true }
+                            )
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(

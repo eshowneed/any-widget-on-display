@@ -48,7 +48,9 @@ data class MaskPrefs(
     val setupScrollIndex: Int = 0,
     val setupScrollOffset: Int = 0,
     val maskScrollY: Int = 0,
-    val lockScreenOnMaskExit: Boolean = false
+    val lockScreenOnMaskExit: Boolean = false,
+    // 0 = off. Percentage of pixels masked by a black dither pattern to save OLED power.
+    val pixelSkipPercent: Int = 0
 ) {
     val primaryWidgetId: Int get() = widgets.firstOrNull()?.appWidgetId ?: -1
 }
@@ -71,6 +73,7 @@ object MaskPrefsRepo {
     private val KEY_SETUP_SCROLL_OFFSET = intPreferencesKey("setup_scroll_offset")
     private val KEY_MASK_SCROLL_Y = intPreferencesKey("mask_scroll_y")
     private val KEY_LOCK_ON_MASK_EXIT = booleanPreferencesKey("lock_screen_on_mask_exit")
+    private val KEY_PIXEL_SKIP_PERCENT = intPreferencesKey("pixel_skip_percent")
 
     fun flow(context: Context): Flow<MaskPrefs> = context.dataStore.data.map { p ->
         val legacyId = p[KEY_WIDGET_ID] ?: -1
@@ -97,7 +100,8 @@ object MaskPrefsRepo {
             setupScrollIndex = p[KEY_SETUP_SCROLL_INDEX] ?: 0,
             setupScrollOffset = p[KEY_SETUP_SCROLL_OFFSET] ?: 0,
             maskScrollY = p[KEY_MASK_SCROLL_Y] ?: 0,
-            lockScreenOnMaskExit = p[KEY_LOCK_ON_MASK_EXIT] ?: false
+            lockScreenOnMaskExit = p[KEY_LOCK_ON_MASK_EXIT] ?: false,
+            pixelSkipPercent = (p[KEY_PIXEL_SKIP_PERCENT] ?: 0).coerceIn(0, 75)
         )
     }
 
@@ -181,6 +185,10 @@ object MaskPrefsRepo {
 
     suspend fun setLockScreenOnMaskExit(context: Context, enabled: Boolean) {
         context.dataStore.edit { it[KEY_LOCK_ON_MASK_EXIT] = enabled }
+    }
+
+    suspend fun setPixelSkipPercent(context: Context, percent: Int) {
+        context.dataStore.edit { it[KEY_PIXEL_SKIP_PERCENT] = percent.coerceIn(0, 75) }
     }
 
     private fun currentWidgets(p: androidx.datastore.preferences.core.Preferences): List<MaskWidget> {
