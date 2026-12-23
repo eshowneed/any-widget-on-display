@@ -373,3 +373,6 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 - `app/src/main/java/com/oled/widgetmask/SetupScreen.kt`
 - `app/build.gradle.kts`
 - `PROGRESS.md`
+
+### User backlog (2026-12-23, keep for later)
+- Force reload icon didn't reliably reload widget content; sometimes the source app changes content but the widget still shows old content. Need a real sync mechanism (investigate ACTION_APPWIDGET_UPDATE/notifyAppWidgetViewDataChanged/provider-specific refresh, and/or periodic sync option). 

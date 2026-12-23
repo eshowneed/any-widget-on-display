@@ -498,6 +498,7 @@ fun SetupScreen(
             }
 
             Spacer(Modifier.height(12.dp))
+            var showArrayInfo by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -506,7 +507,6 @@ fun SetupScreen(
                 Spacer(Modifier.width(8.dp))
                 StatusChip("", OledPalette.Violet)
                 Spacer(Modifier.weight(1f))
-                var showArrayInfo by remember { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
                         .size(24.dp)
