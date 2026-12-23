@@ -213,7 +213,8 @@
 - Pushed to GitHub main via Upload-files flow (verified in commit history):
   - 7b07548 "Fix preview sizing, mask resize icons, default button": MaskActivity.kt, SetupScreen.kt.
   - 5351277 "Add manual refresh icon on mask frame": updated MaskActivity.kt (adds ↻ beside ↔ and ✕).
-  - 905997b "Add best-effort manual widget update": WidgetHostManager.kt (equestUpdate via ACTION_APPWIDGET_UPDATE).
+  - 905997b "Add best-effort manual widget update": WidgetHostManager.kt (
+equestUpdate via ACTION_APPWIDGET_UPDATE).
   - 4493d19 "Bump versionCode 15 / 1.9-ui-fixes": pp/build.gradle.kts.
 - CI runs auto-triggered: #148 (7b07548), #149 (5351277), #150 (905997b), #151 (4493d19) failed for known compile issues:
   - SetupScreen.kt:1111/1117 Unresolved reference: PaddingValues (missing import) — fixed locally by adding import androidx.compose.foundation.layout.PaddingValues; must push.
@@ -227,7 +228,8 @@
   - SetupScreen.kt WidgetPreview: rewrote to match MaskActivity rendering (host laid out at provider native min size, apply scaleContent frame-vs-content scaling, apply crop zoom+translate, then uniformly fit frame into preview). Added pplyCrop so Live Preview shows real cropped result (crop tab disables double-crop). Should fix main-page + settings preview mismatch/incomplete rendering.
   - SetupScreen.kt crop editor: now uses provider native base size + scaleContent and same scaling basis as mask (crop frame overlay math unchanged).
   - MaskActivity.kt: replaced single resize indicator with 2 scale-mode toggle icons (CropFree = frame only, ZoomIn = scale content) + refresh icon; wired onToggleScaleContent to persist via MaskPrefsRepo.updateWidget. Refresh remains best-effort (ACTION_APPWIDGET_UPDATE broadcast) — some providers ignore it.
-  - Lock-on-exit option: added MaskPrefs.lockScreenOnMaskExit (default false, persisted), Setup toggle in DISPLAY ENGINE, and MaskActivity exit path (back/double-tap) locks screen when enabled. Uses DevicePolicyManager; prompts to enable Device Admin once (LockAdminReceiver + es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock silently without admin/privilege.
+  - Lock-on-exit option: added MaskPrefs.lockScreenOnMaskExit (default false, persisted), Setup toggle in DISPLAY ENGINE, and MaskActivity exit path (back/double-tap) locks screen when enabled. Uses DevicePolicyManager; prompts to enable Device Admin once (LockAdminReceiver + 
+es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock silently without admin/privilege.
   - pp/build.gradle.kts: bumped to versionCode 16 / 1.10-mask-fixes.
 - Files changed: pp/src/main/java/com/oled/widgetmask/SetupScreen.kt, pp/src/main/java/com/oled/widgetmask/MaskActivity.kt, pp/src/main/java/com/oled/widgetmask/widget/MaskPrefs.kt, pp/src/main/java/com/oled/widgetmask/widget/WidgetHostManager.kt (read only), pp/src/main/java/com/oled/widgetmask/LockAdminReceiver.kt (new), pp/src/main/res/xml/device_admin_lock.xml (new), pp/src/main/AndroidManifest.xml, pp/build.gradle.kts, PROGRESS.md.
 - Validation: NOT built (no Android SDK/Gradle/adb here). NOT pushed to GitHub. No CI run, no APK produced/downloaded. Per AGENTS rule, no local APK path to report yet.
@@ -346,5 +348,5 @@
   - Bumped ersionCode 19 -> 20, ersionName 1.11-preview-compat -> 1.11.1-preview-fixes.
 
 ### Validation / status
-- NOT built (no local Android SDK/Gradle/adb). No CI run triggered in this step.
-- No new APK downloaded/produced in this step.
+- First CI attempt for this batch failed (run 51215904946 / job 158193730901): SetupScreen.kt:737:57 Unresolved reference: CyanDim.
+- Fix applied locally (CyanDim -> OledPalette.Cyan.copy(alpha = 0.14f)), then rebuild.

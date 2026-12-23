@@ -734,7 +734,7 @@ fun SetupScreen(
                             modifier = Modifier
                                 .size(20.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(OledPalette.CyanDim),
+                                .background(OledPalette.Cyan.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Text("i", style = MaterialTheme.typography.labelSmall, color = OledPalette.Cyan)
