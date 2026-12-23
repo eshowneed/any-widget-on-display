@@ -36,7 +36,11 @@ data class MaskWidget(
     val visible: Boolean = true,
     // true = text/icons scale with the resize frame; false = only the frame grows
     // and the widget keeps its native text size. Defaults to true for upgraded installs.
-    val scaleContent: Boolean = true
+    val scaleContent: Boolean = true,
+    // Remembered pinch-zoom/pan of this widget's preview card on the setup screen.
+    val previewZoom: Float = 1f,
+    val previewPanX: Float = 0f,
+    val previewPanY: Float = 0f
 )
 
 data class MaskPrefs(
@@ -50,7 +54,9 @@ data class MaskPrefs(
     val maskScrollY: Int = 0,
     val lockScreenOnMaskExit: Boolean = false,
     // 0 = off. Percentage of pixels masked by a black dither pattern to save OLED power.
-    val pixelSkipPercent: Int = 0
+    val pixelSkipPercent: Int = 0,
+    // Refresh widgets with the force-reload path once a minute while the mask is open.
+    val autoSyncEveryMinute: Boolean = false
 ) {
     val primaryWidgetId: Int get() = widgets.firstOrNull()?.appWidgetId ?: -1
 }
@@ -74,6 +80,7 @@ object MaskPrefsRepo {
     private val KEY_MASK_SCROLL_Y = intPreferencesKey("mask_scroll_y")
     private val KEY_LOCK_ON_MASK_EXIT = booleanPreferencesKey("lock_screen_on_mask_exit")
     private val KEY_PIXEL_SKIP_PERCENT = intPreferencesKey("pixel_skip_percent")
+    private val KEY_AUTO_SYNC_MINUTE = booleanPreferencesKey("auto_sync_every_minute")
 
     fun flow(context: Context): Flow<MaskPrefs> = context.dataStore.data.map { p ->
         val legacyId = p[KEY_WIDGET_ID] ?: -1
@@ -101,7 +108,8 @@ object MaskPrefsRepo {
             setupScrollOffset = p[KEY_SETUP_SCROLL_OFFSET] ?: 0,
             maskScrollY = p[KEY_MASK_SCROLL_Y] ?: 0,
             lockScreenOnMaskExit = p[KEY_LOCK_ON_MASK_EXIT] ?: false,
-            pixelSkipPercent = (p[KEY_PIXEL_SKIP_PERCENT] ?: 0).coerceIn(0, 75)
+            pixelSkipPercent = (p[KEY_PIXEL_SKIP_PERCENT] ?: 0).coerceIn(0, 75),
+            autoSyncEveryMinute = p[KEY_AUTO_SYNC_MINUTE] ?: false
         )
     }
 
@@ -191,6 +199,10 @@ object MaskPrefsRepo {
         context.dataStore.edit { it[KEY_PIXEL_SKIP_PERCENT] = percent.coerceIn(0, 75) }
     }
 
+    suspend fun setAutoSyncEveryMinute(context: Context, enabled: Boolean) {
+        context.dataStore.edit { it[KEY_AUTO_SYNC_MINUTE] = enabled }
+    }
+
     private fun currentWidgets(p: androidx.datastore.preferences.core.Preferences): List<MaskWidget> {
         val parsed = parseWidgets(p[KEY_WIDGETS_JSON])
         if (parsed.isNotEmpty()) return normalizeLayout(parsed)
@@ -257,7 +269,10 @@ object MaskPrefsRepo {
                             backgroundMode = o.optInt("backgroundMode", 0).coerceIn(0, 2),
                             forceWhiteText = o.optBoolean("forceWhiteText", false),
                             visible = o.optBoolean("visible", true),
-                            scaleContent = o.optBoolean("scaleContent", true)
+                            scaleContent = o.optBoolean("scaleContent", true),
+                            previewZoom = o.optDouble("previewZoom", 1.0).toFloat().coerceIn(0.5f, 4f),
+                            previewPanX = o.optDouble("previewPanX", 0.0).toFloat(),
+                            previewPanY = o.optDouble("previewPanY", 0.0).toFloat()
                         )
                     )
                 }
@@ -284,6 +299,9 @@ object MaskPrefsRepo {
                     .put("forceWhiteText", w.forceWhiteText)
                     .put("visible", w.visible)
                     .put("scaleContent", w.scaleContent)
+                    .put("previewZoom", w.previewZoom.toDouble())
+                    .put("previewPanX", w.previewPanX.toDouble())
+                    .put("previewPanY", w.previewPanY.toDouble())
             )
         }
         return arr.toString()

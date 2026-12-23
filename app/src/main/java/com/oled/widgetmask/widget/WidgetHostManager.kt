@@ -57,6 +57,7 @@ class WidgetHostManager(private val context: Context) {
         val intent = android.content.Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
             component = info.provider
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(appWidgetId))
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
         }
         runCatching { context.sendBroadcast(intent) }
     }

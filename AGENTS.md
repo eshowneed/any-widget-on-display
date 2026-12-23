@@ -35,10 +35,13 @@
 - (2026-12-20, SHIPPED in CI run #109) 2026-12-19 "keep for later" items: 4-corner crop handles; per-widget preview in Settings dialog; per-widget icon controls (Eye visibility / Settings / Remove) with remove confirmation; controls in Settings dialog; keep screen awake (FLAG_KEEP_SCREEN_ON); MaskWidget.visible persisted (default true), hidden widgets excluded from mask/overlay. APK: `latest-apk/any-widget-on-display-1.9-keep-later-v12-run109.apk`.
 - (2026-12-20, SHIPPED in CI run #120; device verification pending) Design pass: live preview on each main-page widget card, organized futuristic settings UI with pinned preview, 4 distinct crop corner handles, LTR-safe crop math under RTL, big-widget fitting, and mask resize that scales widget text/icons. APK: `latest-apk/any-widget-on-display-1.9-redesign-v13-run120.apk`.
 - ADD FOR LATER (user 2026-12-20, repeated; first three implemented in run #120 but still need device confirmation): RTL direction issue while scaling/cropping under RTL system language; big widgets not fully shown in preview; preview pinned top with settings scroll below. Arabic localization remains unimplemented.
-- ADD FOR LATER (user 2026-12-20, NEW): widgets must synchronize every minute (1-minute auto-refresh of widget content).
+- DONE (user 2026-12-23, v23): 1-minute auto-sync uses the exact force-reload path, OFF by default, opt-in toggle in Display & Power, only while mask is open (no background alarm). Avoid 24/7 background polling: user explicitly wants battery drain avoided and asked to be alerted.
 - Still backlog/notes: overlay does not apply crop/zoom (style/visibility now applied); crop rendering is in MaskActivity/setup preview only.
 - ADD FOR LATER (user 2026-12-23): force reload icon didn't reliably reload widget content; sometimes source app updates content but widget shows old content. Clue: exiting mask then re-entering shows new content. Investigate real sync (ACTION_APPWIDGET_UPDATE with appWidgetIds/component, notifyAppWidgetViewDataChanged, provider refresh, host view rebind/recreate, periodic sync option).
 
 
-- ADD FOR LATER (user 2026-12-23): make `C:\Users\Monib\Documents\Default Project\icon for the app.jpg` the app icon (adaptive `mipmap-anydpi-v26/ic_launcher*.xml` + PNG fallbacks `mipmap-mdpi..xxxhdpi`; keep applicationId).
+- DONE (user 2026-12-23, v23): app icon set from `C:\Users\Monib\Documents\Default Project\icon for the app 1.jpg` (old `icon for the app.jpg` was replaced by user). Adaptive `mipmap-anydpi-v26/ic_launcher*.xml` + `mipmap-xxxhdpi/ic_launcher_foreground.png` (luminance-alpha foreground) + PNG fallbacks `mipmap-mdpi..xxxhdpi`; applicationId unchanged.
+
+- WORKING RULE (user 2026-12-23): 'keep for later that you already fix dont work on them' - items already implemented/shipped stay in the backlog as shipped/pending device verification; do NOT rework or re-verify them unless explicitly asked.
+- WORKING RULE (user 2026-12-23): ALERT the user whenever a requested change may increase battery drain (before/while implementing).
 

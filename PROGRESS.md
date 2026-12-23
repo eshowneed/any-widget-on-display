@@ -394,3 +394,17 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 
 ### User backlog (2026-12-23, keep for later)
 - Make `C:\Users\Monib\Documents\Default Project\icon for the app.jpg` (175,292 bytes) the app icon. Target resources when implemented: `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` (adaptive icon foreground/background) and PNG fallbacks `mipmap-mdpi..xxxhdpi/ic_launcher.png` & `ic_launcher_round.png`. Keep `applicationId` unchanged. Note: current model cannot view the JPG directly, so use the exact file path when implementing.
+
+### User rules (2026-12-23)
+- "keep for later that you already fix dont work on them": do NOT rework already-fixed/shipped backlog items (RTL/LTR crop math, big-widget preview, pinned preview, 4 corner handles, keep-later shipped items). Leave them recorded as shipped/pending device verification.
+- Alert the user whenever anything requested may drain the battery.
+
+### Work in progress (2026-12-23) — v23 / 1.13.0-tab-sync-icon
+- User decisions:
+  - Keep preview zoom/pan persisted ("remembering the zoom and keep it as it is"); no other preview layout changes.
+  - Display & Power was buried under widget cards -> added a compact top tab row ("WIDGET ARRAY" | "DISPLAY & POWER") plus a gear icon in the header; settings are now one tap from top and scroll independently.
+  - 1-minute sync: removed as default; opt-in setting "Auto-sync widgets every minute" (while mask is open ONLY, no 24/7 background alarm). Uses the exact same reload path as the mask force-reload icon (ACTION_APPWIDGET_UPDATE + recreate host view bound to latest RemoteViews). Battery alert given.
+  - Already-fixed backlog items stay recorded as shipped/pending device verification; do NOT rework them.
+  - New app icon chosen from `C:\Users\Monib\Documents\Default Project\icon for the app 1.jpg` (1024x1024). Generated adaptive foreground (luminance-alpha, safe-zone scaled 0.85) + black-background PNG fallbacks at mdpi..xxxhdpi and round variants. applicationId unchanged.
+- Code changes: `MaskPrefs.kt` (previewZoom/previewPanX/previewPanY on MaskWidget with JSON defaults; autoSyncEveryMinute default false), `MaskActivity.kt` (1-minute LaunchedEffect while mask open), `WidgetHostManager.kt` (EXTRA_APPWIDGET_ID on update broadcast), `SetupScreen.kt` (tabs + gear, Display & Power moved out of widget LazyColumn, auto-sync toggle, WidgetPreview zoom/pan persistence with 250ms debounce + LTR provider), `app/build.gradle.kts` (versionCode 23 / 1.13.0-tab-sync-icon).
+- Pending: push, CI green, download local APK, device verification.

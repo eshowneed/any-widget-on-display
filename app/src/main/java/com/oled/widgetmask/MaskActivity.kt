@@ -236,6 +236,21 @@ private fun MaskScreen(
         if (refreshingWidgetId == id) refreshingWidgetId = null
     }
 
+    // 1-minute widget data sync while the mask is open. Uses the exact same reload path
+    // as the mask force-reload icon (provider update broadcast + fresh host view bound to
+    // the latest RemoteViews), without background alarms that would drain battery all day.
+    val autoSyncEnabled = p?.autoSyncEveryMinute ?: false
+    LaunchedEffect(autoSyncEnabled, visibleWidgets.map { it.id to it.appWidgetId }) {
+        if (!autoSyncEnabled || visibleWidgets.isEmpty()) return@LaunchedEffect
+        while (true) {
+            delay(60_000L)
+            visibleWidgets.forEach { w ->
+                hostManager.requestUpdate(w.appWidgetId)
+                refreshNonces[w.id] = (refreshNonces[w.id] ?: 0) + 1
+            }
+        }
+    }
+
     LaunchedEffect(widgets.map { it.id to it.visible }) {
         if (selectedId != null && widgets.none { it.id == selectedId && it.visible }) selectedId = null
         if (visibleWidgets.isEmpty()) editMode = false
