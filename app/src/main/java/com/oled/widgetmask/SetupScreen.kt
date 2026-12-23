@@ -57,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
@@ -521,7 +522,7 @@ fun SetupScreen(
                 Spacer(Modifier.width(6.dp))
                 OutlinedButton(
                     onClick = {
-                        providers = hostManager.getInstalledProviders()
+                        providers = hostManager.installedProviders()
                         showPicker = true
                     },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
@@ -610,9 +611,9 @@ fun SetupScreen(
                             modifier = Modifier.fillMaxWidth().border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp))
                         ) {
                             Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                var showPixelInfo by remember { mutableStateOf(false) }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("Pixel skip (OLED saver)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                    var showPixelInfo by remember { mutableStateOf(false) }
                                     Box(
                                         modifier = Modifier.size(22.dp).clip(RoundedCornerShape(11.dp)).background(Color.Black.copy(alpha = 0.35f)).border(1.dp, OledPalette.Border, RoundedCornerShape(11.dp)).clickable { showPixelInfo = !showPixelInfo },
                                         contentAlignment = Alignment.Center
@@ -1206,12 +1207,22 @@ private fun WidgetProviderRow(
         drawable?.toBitmap(width = 128, height = 128)?.asImageBitmap()
     }
     val previewBitmap = remember(info.provider) {
-        val previewDrawable = runCatching { info.loadPreviewImage(context, android.util.DisplayMetrics.DENSITY_HIGH) }.getOrNull()
-            ?: runCatching {
-                @Suppress("DEPRECATION")
-                if (info.previewImage != 0) pm.getDrawable(info.provider.packageName, info.previewImage, null) else null
-            }.getOrNull()
+        val densities = listOf(
+            android.util.DisplayMetrics.DENSITY_HIGH,
+            android.util.DisplayMetrics.DENSITY_XHIGH,
+            android.util.DisplayMetrics.DENSITY_XXHIGH,
+            0
+        )
+        val previewDrawable = densities.firstNotNullOfOrNull { d ->
+            runCatching { info.loadPreviewImage(context, d) }.getOrNull()
+        } ?: runCatching {
+            @Suppress("DEPRECATION")
+            if (info.previewImage != 0) pm.getDrawable(info.provider.packageName, info.previewImage, null) else null
+        }.getOrNull()
         previewDrawable?.toBitmap()?.asImageBitmap()
+    }
+    val previewLayoutId = remember(info.provider) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) runCatching { info.previewLayout }.getOrDefault(0) else 0
     }
 
     val aspect = remember(info.minWidth, info.minHeight) {
@@ -1243,6 +1254,20 @@ private fun WidgetProviderRow(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+                previewLayoutId != 0 && android.os.Build.VERSION.SDK_INT >= 31 -> {
+                    AndroidView(
+                        factory = { ctx ->
+                            val frame = android.widget.FrameLayout(ctx)
+                            runCatching {
+                                val rv = android.widget.RemoteViews(info.provider.packageName, previewLayoutId)
+                                val v = rv.apply(ctx, frame)
+                                frame.addView(v)
+                            }
+                            frame
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 iconBitmap != null -> {
                     Image(
                         bitmap = iconBitmap,
@@ -1265,10 +1290,10 @@ private fun WidgetProviderRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "dp x dp" + when {
+                text = "${info.minWidth}dp x ${info.minHeight}dp" + when {
                     previewBitmap != null -> ""
-                    previewLayoutId != 0 -> " ? layout preview"
-                    else -> " ? no provider preview"
+                    previewLayoutId != 0 -> " · layout preview"
+                    else -> " · no provider preview"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = OledPalette.TextDim
