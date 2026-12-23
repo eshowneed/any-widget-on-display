@@ -37,5 +37,6 @@
 - ADD FOR LATER (user 2026-12-20, repeated; first three implemented in run #120 but still need device confirmation): RTL direction issue while scaling/cropping under RTL system language; big widgets not fully shown in preview; preview pinned top with settings scroll below. Arabic localization remains unimplemented.
 - ADD FOR LATER (user 2026-12-20, NEW): widgets must synchronize every minute (1-minute auto-refresh of widget content).
 - Still backlog/notes: overlay does not apply crop/zoom (style/visibility now applied); crop rendering is in MaskActivity/setup preview only.
-- ADD FOR LATER (user 2026-12-23): force reload icon didn't reliably reload widget content; sometimes source app updates content but widget shows old content. Investigate real sync (AppWidgetManager update/notify, provider refresh, host view update, periodic sync option).
+- ADD FOR LATER (user 2026-12-23): force reload icon didn't reliably reload widget content; sometimes source app updates content but widget shows old content. Clue: exiting mask then re-entering shows new content. Investigate real sync (ACTION_APPWIDGET_UPDATE with appWidgetIds/component, notifyAppWidgetViewDataChanged, provider refresh, host view rebind/recreate, periodic sync option).
+
 

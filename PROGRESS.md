@@ -376,3 +376,11 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 
 ### User backlog (2026-12-23, keep for later)
 - Force reload icon didn't reliably reload widget content; sometimes the source app changes content but the widget still shows old content. Need a real sync mechanism (investigate ACTION_APPWIDGET_UPDATE/notifyAppWidgetViewDataChanged/provider-specific refresh, and/or periodic sync option). 
+
+### Build/push (2026-12-23)
+- Pushed via GitHub Desktop bundled git (temp clone `C:\Users\Monib\AppData\Local\Temp\awod-build`).
+- Commit `49336bc` ("v1.12.0: compact main page, collapsible settings, picker preview fallback") -> CI run #? / Actions run 51282144676 FAILED (Build debug APK). Could not fetch admin logs via API (403); likely Compose state-scope compile issue (`showArrayInfo` declared inside Row but referenced outside).
+- Fix commit `699802f` ("Fix compose state placement and update backlog") pushed; CI run 51282738710 queued/in_progress at last check: https://github.com/eshowneed/any-widget-on-display/actions/runs/51282738710
+- No successful APK produced from this batch yet, so no local APK downloaded (per rule: only provide local APK after successful run). Pending: confirm run 51282738710 result, download artifact to `latest-apk/` with exact path+SHA256.
+
+- Extra clue (2026-12-23): exiting mask then entering again shows new widget content, but force-reload button does not. Suggests lifecycle/recreation refresh works better than current ACTION_APPWIDGET_UPDATE path; investigate proper provider/appWidgetIds update + notifyAppWidgetViewDataChanged + maybe rebind/recreate on resume path.
