@@ -62,6 +62,21 @@ class WidgetHostManager(private val context: Context) {
         runCatching { context.sendBroadcast(intent) }
     }
 
+    /**
+     * Force the host to rebind and receive the latest RemoteViews.
+     * Matches the lifecycle effect of exiting/re-entering the mask (stopListening/startListening),
+     * which the user observed to show fresh content when a plain update broadcast did not.
+     */
+    fun reloadWidget(appWidgetId: Int) {
+        // Rebind host first so it is actively listening when the provider pushes RemoteViews.
+        runCatching {
+            host.stopListening()
+            host.startListening()
+        }
+        // Then nudge the provider for this specific widget id (best-effort).
+        requestUpdate(appWidgetId)
+    }
+
     fun canBind(appWidgetId: Int, provider: android.content.ComponentName): Boolean {
         return appWidgetManager.bindAppWidgetIdIfAllowed(appWidgetId, provider)
     }

@@ -408,3 +408,9 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
   - New app icon chosen from `C:\Users\Monib\Documents\Default Project\icon for the app 1.jpg` (1024x1024). Generated adaptive foreground (luminance-alpha, safe-zone scaled 0.85) + black-background PNG fallbacks at mdpi..xxxhdpi and round variants. applicationId unchanged.
 - Code changes: `MaskPrefs.kt` (previewZoom/previewPanX/previewPanY on MaskWidget with JSON defaults; autoSyncEveryMinute default false), `MaskActivity.kt` (1-minute LaunchedEffect while mask open), `WidgetHostManager.kt` (EXTRA_APPWIDGET_ID on update broadcast), `SetupScreen.kt` (tabs + gear, Display & Power moved out of widget LazyColumn, auto-sync toggle, WidgetPreview zoom/pan persistence with 250ms debounce + LTR provider), `app/build.gradle.kts` (versionCode 23 / 1.13.0-tab-sync-icon).
 - Pending: push, CI green, download local APK, device verification.
+## Update (2026-12-23) - force-reload fix (v24, 1.13.1-reload-fix)
+- User report: force-reload icon didn't reliably refresh widget content; exiting mask then re-entering showed new content.
+- Cause: reload only sent ACTION_APPWIDGET_UPDATE and recreated the host view; exit/re-enter also stopped/started the AppWidgetHost listener (rebind), which picked up fresh RemoteViews.
+- Fix (local): `WidgetHostManager.reloadWidget(appWidgetId)` now does `host.stopListening()` -> `host.startListening()` then `requestUpdate(appWidgetId)` (same rebind effect as exit/re-enter, plus provider nudge). `MaskActivity` uses it for both the manual reload icon and the 1-minute auto-sync path.
+- Battery: no new 24/7/background polling. 1-minute sync remains opt-in (OFF by default) and runs only while mask is open.
+- Build: version bumped to versionCode 24 / 1.13.1-reload-fix; pushed to main and CI triggered (see run below). APK to be downloaded after green run.

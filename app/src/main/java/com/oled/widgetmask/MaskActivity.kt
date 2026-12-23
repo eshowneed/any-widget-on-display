@@ -245,7 +245,7 @@ private fun MaskScreen(
         while (true) {
             delay(60_000L)
             visibleWidgets.forEach { w ->
-                hostManager.requestUpdate(w.appWidgetId)
+                hostManager.reloadWidget(w.appWidgetId)
                 refreshNonces[w.id] = (refreshNonces[w.id] ?: 0) + 1
             }
         }
@@ -396,7 +396,7 @@ private fun MaskScreen(
                                 onRemove = { pendingRemoveId = widget.id },
                                 onRefresh = {
                                     refreshingWidgetId = widget.id
-                                    hostManager.requestUpdate(widget.appWidgetId)
+                                    hostManager.reloadWidget(widget.appWidgetId)
                                     refreshNonces[widget.id] = (refreshNonces[widget.id] ?: 0) + 1
                                 },
                                 onToggleScaleContent = {

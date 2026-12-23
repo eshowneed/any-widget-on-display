@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 23
-        versionName = "1.13.0-tab-sync-icon"
+        versionCode = 24
+        versionName = "1.13.1-reload-fix"
 
         vectorDrawables {
             useSupportLibrary = true
