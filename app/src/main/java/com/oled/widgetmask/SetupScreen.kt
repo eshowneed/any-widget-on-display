@@ -450,7 +450,7 @@ fun SetupScreen(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
                         )
-                        StatusChip("/", OledPalette.Green)
+                        StatusChip("$visibleCount/${widgets.size}", OledPalette.Green)
                         Spacer(Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
@@ -489,7 +489,7 @@ fun SetupScreen(
                     if (showTopInfo) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Build  () ? Pure-black OLED mask. Scroll position remembered.",
+                            text = "Build ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Pure-black OLED mask. Scroll position remembered.",
                             style = MaterialTheme.typography.labelSmall,
                             color = OledPalette.TextDim
                         )
@@ -505,7 +505,7 @@ fun SetupScreen(
             ) {
                 SectionLabel("WIDGET ARRAY")
                 Spacer(Modifier.width(8.dp))
-                StatusChip("", OledPalette.Violet)
+                StatusChip("${widgets.size}", OledPalette.Violet)
                 Spacer(Modifier.weight(1f))
                 Box(
                     modifier = Modifier
@@ -644,7 +644,7 @@ fun SetupScreen(
                                                 .clickable { scope.launch { MaskPrefsRepo.setPixelSkipPercent(context, preset) } },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(if (preset == 0) "Off" else "%", style = MaterialTheme.typography.labelMedium, color = if (selectedPreset) OledPalette.Cyan else OledPalette.TextDim)
+                                            Text(if (preset == 0) "Off" else "$preset%", style = MaterialTheme.typography.labelMedium, color = if (selectedPreset) OledPalette.Cyan else OledPalette.TextDim)
                                         }
                                     }
                                 }
