@@ -230,14 +230,14 @@ object MaskPrefsRepo {
     private fun normalizeLayout(widgets: List<MaskWidget>): List<MaskWidget> {
         if (widgets.size <= 1) {
             return widgets.map {
-                // Keep user-customized positions, but ensure non-negative.
-                it.copy(offsetXDp = it.offsetXDp.coerceAtLeast(0f), offsetYDp = it.offsetYDp.coerceAtLeast(0f))
+                // Allow widgets to bleed past screen edges (negative or oversized offsets).
+                it.copy(offsetXDp = it.offsetXDp.coerceIn(-1200f, 1200f), offsetYDp = it.offsetYDp.coerceIn(-1200f, 1200f))
             }
         }
         val looksLikeBrokenStack = widgets.all { it.offsetXDp >= -40f && it.offsetXDp <= 120f && it.offsetYDp >= -40f && it.offsetYDp <= 120f } &&
             widgets.zipWithNext().all { (a, b) -> kotlin.math.abs(a.offsetXDp - b.offsetXDp) <= 24f && kotlin.math.abs(a.offsetYDp - b.offsetYDp) <= 24f }
         if (!looksLikeBrokenStack) {
-            return widgets.map { it.copy(offsetXDp = it.offsetXDp.coerceAtLeast(0f), offsetYDp = it.offsetYDp.coerceAtLeast(0f)) }
+            return widgets.map { it.copy(offsetXDp = it.offsetXDp.coerceIn(-1200f, 1200f), offsetYDp = it.offsetYDp.coerceIn(-1200f, 1200f)) }
         }
         var y = 0f
         return widgets.map { w ->

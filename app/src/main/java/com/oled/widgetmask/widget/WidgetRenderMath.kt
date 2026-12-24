@@ -7,14 +7,21 @@ import kotlin.math.min
  * (frameW x frameH) dp, optionally showing only the normalized crop rectangle.
  *
  * All mask / live-preview / visual-crop-editor surfaces use this same math so the
- * cropped spot is identical everywhere. The crop is scaled uniformly (contain) and
- * centered, so it never stretches or "compacts" the widget content.
+ * cropped spot is identical everywhere. Scaling is always uniform (contain), so
+ * widget content is never stretched or "compacted".
  */
 data class WidgetTransform(
     val scaleX: Float,
     val scaleY: Float,
     val translationXDp: Float,
     val translationYDp: Float
+)
+
+fun WidgetTransform.scaled(factor: Float): WidgetTransform = WidgetTransform(
+    scaleX * factor,
+    scaleY * factor,
+    translationXDp * factor,
+    translationYDp * factor
 )
 
 fun computeWidgetTransform(
@@ -37,28 +44,28 @@ fun computeWidgetTransform(
     val ch = cropH.coerceIn(0.05f, 1f - cy)
     val cropActive = cx > 0.0001f || cy > 0.0001f || cw < 0.9999f || ch < 0.9999f
 
-    val targetW = frameW * extraScale
-    val targetH = frameH * extraScale
-    var sX = (if (scaleContent) frameW / safeBaseW else 1f) * extraScale
-    var sY = (if (scaleContent) frameH / safeBaseH else 1f) * extraScale
+    val targetW = (frameW * extraScale).coerceAtLeast(1f)
+    val targetH = (frameH * extraScale).coerceAtLeast(1f)
+    // Content mode: uniform "contain" fit of the visible content into the frame
+    // (text/icons grow with the frame). Frame mode: native 1:1 text/icon size.
+    val scale = if (cropActive) {
+        if (scaleContent) {
+            min(targetW / (cw * safeBaseW), targetH / (ch * safeBaseH)).coerceAtLeast(0.01f)
+        } else 1f
+    } else if (scaleContent) {
+        min(targetW / safeBaseW, targetH / safeBaseH).coerceAtLeast(0.01f)
+    } else 1f
 
-    // With crop active, magnify the selected region uniformly until it just fits the
-    // frame (no distortion, no extra content outside the selected rectangle).
-    if (cropActive) {
-        val zoom = min(targetW / (cw * safeBaseW * sX), targetH / (ch * safeBaseH * sY))
-            .coerceAtLeast(0.01f)
-        sX *= zoom
-        sY *= zoom
-    }
-
-    val srcLeftDp = (if (cropActive) cx else 0f) * safeBaseW * sX
-    val srcTopDp = (if (cropActive) cy else 0f) * safeBaseH * sY
-    val shownW = (if (cropActive) cw else 1f) * safeBaseW * sX
-    val shownH = (if (cropActive) ch else 1f) * safeBaseH * sY
-    val tx = (targetW - shownW) / 2f - srcLeftDp
-    val ty = (targetH - shownH) / 2f - srcTopDp
-
-    return WidgetTransform(sX, sY, tx, ty)
+    val srcLeftDp = (if (cropActive) cx else 0f) * safeBaseW * scale
+    val srcTopDp = (if (cropActive) cy else 0f) * safeBaseH * scale
+    val shownW = (if (cropActive) cw else 1f) * safeBaseW * scale
+    val shownH = (if (cropActive) ch else 1f) * safeBaseH * scale
+    return WidgetTransform(
+        scaleX = scale,
+        scaleY = scale,
+        translationXDp = (targetW - shownW) / 2f - srcLeftDp,
+        translationYDp = (targetH - shownH) / 2f - srcTopDp
+    )
 }
 
 /** Frame size on the mask, including the quick zoom set from the mask tool panel. */

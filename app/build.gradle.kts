@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 27
-        versionName = "1.15.1-adapterview-fix"
+        versionCode = 28
+        versionName = "1.16-preview-parity"
 
         vectorDrawables {
             useSupportLibrary = true

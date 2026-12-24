@@ -29,9 +29,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -105,6 +108,7 @@ import com.oled.widgetmask.widget.WidgetHostManager
 import com.oled.widgetmask.widget.WidgetHostSurface
 import com.oled.widgetmask.widget.computeWidgetTransform
 import com.oled.widgetmask.widget.displayFrameSize
+import com.oled.widgetmask.widget.scaled
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -1023,15 +1027,16 @@ private fun WidgetPreview(
             val effCropY = if (useCrop) cropY else 0f
             val effCropW = if (useCrop) cropW else 1f
             val effCropH = if (useCrop) cropH else 1f
+            // Exact mask transform, uniformly scaled down by `fit` for this preview box.
+            // Scaling the entire transform (including Frame mode) keeps preview == mask.
             val t = computeWidgetTransform(
                 baseW = baseW.toFloat(),
                 baseH = baseH.toFloat(),
                 frameW = frameW,
                 frameH = frameH,
                 scaleContent = widget.scaleContent,
-                cropX = effCropX, cropY = effCropY, cropW = effCropW, cropH = effCropH,
-                extraScale = fit
-            )
+                cropX = effCropX, cropY = effCropY, cropW = effCropW, cropH = effCropH
+            ).scaled(fit)
 
             val maxPanX = (clipW * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
             val maxPanY = (clipH * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
@@ -1068,8 +1073,10 @@ private fun WidgetPreview(
                     WidgetHostSurface(
                         hostManager = hostManager,
                         hostView = hostView,
+                        // requiredSize ignores the smaller parent constraints, so the host
+                        // view always lays out at its true native size (no double shrink).
                         modifier = Modifier
-                            .size(baseW.dp, baseH.dp)
+                            .requiredSize(baseW.dp, baseH.dp)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(0f, 0f)
                                 scaleX = t.scaleX * userZoom
@@ -1239,6 +1246,7 @@ private fun WidgetPickerDialog(
 ) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
+    var selectedApp by remember { mutableStateOf<String?>(null) }
 
     // Search by widget label, app label, or component name.
     val filtered = remember(providers, query) {
@@ -1251,60 +1259,72 @@ private fun WidgetPickerDialog(
         }
     }
 
-    // Group by the owning app so a long provider list stays navigable.
+    // Group by the owning app: first level is app icons only, second level its widgets.
     val groups = remember(filtered) {
         filtered
             .groupBy { providerAppLabel(context, it) }
             .toSortedMap(String.CASE_INSENSITIVE_ORDER)
             .mapValues { entry -> entry.value.sortedBy { providerLabel(context, it).lowercase() } }
     }
+    val activeApp = selectedApp?.takeIf { groups.containsKey(it) }
+    val appLabels = remember(groups) { groups.keys.toList() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose a widget") },
+        title = { Text(if (activeApp == null) "Choose an app" else "Widgets · $activeApp") },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "Showing ${filtered.size} of ${providers.size} providers, grouped by app.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Search widgets") },
+                    onValueChange = {
+                        query = it
+                        if (it.isNotBlank()) selectedApp = null
+                    },
+                    label = { Text("Search apps or widgets") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (activeApp != null) {
+                        OutlinedButton(onClick = { selectedApp = null }) { Text("← Apps") }
+                    }
                     OutlinedButton(onClick = onRefresh) { Text("Refresh") }
                 }
                 Spacer(Modifier.height(8.dp))
-                if (filtered.isEmpty()) {
+                if (groups.isEmpty()) {
                     Text(
                         if (providers.isEmpty()) {
                             "No widget providers found. Make sure the widget's app is installed and enabled."
                         } else {
-                            "No widgets match \"$query\"."
+                            "No apps or widgets match \"$query\"."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
+                } else if (activeApp == null) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        modifier = Modifier.fillMaxWidth().height(420.dp),
+                        contentPadding = PaddingValues(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(count = appLabels.size, key = { appLabels[it] }) { index ->
+                            val label = appLabels[index]
+                            val firstInfo = groups[label]?.firstOrNull()
+                            if (firstInfo != null) {
+                                AppIconTile(
+                                    label = label,
+                                    packageName = firstInfo.provider.packageName,
+                                    fallbackIcon = firstInfo
+                                ) { selectedApp = label }
+                            }
+                        }
+                    }
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxWidth().height(420.dp)) {
-                        groups.forEach { (appLabel, infos) ->
-                            item(key = "header:$appLabel") {
-                                Text(
-                                    text = appLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(vertical = 6.dp)
-                                )
-                                Divider()
-                            }
-                            items(infos, key = { it.provider.flattenToShortString() }) { info ->
-                                WidgetProviderRow(info = info, onClick = { onPick(info) })
-                            }
+                        items(groups[activeApp].orEmpty(), key = { it.provider.flattenToShortString() }) { info ->
+                            WidgetProviderRow(info = info, onClick = { onPick(info) })
                         }
                     }
                 }
@@ -1314,6 +1334,56 @@ private fun WidgetPickerDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+}
+
+@Composable
+private fun AppIconTile(
+    label: String,
+    packageName: String,
+    fallbackIcon: AppWidgetProviderInfo,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val iconBitmap = remember(packageName) {
+        val pm = context.packageManager
+        val drawable = runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
+            ?: runCatching { fallbackIcon.loadIcon(context, android.util.DisplayMetrics.DENSITY_HIGH) }.getOrNull()
+        runCatching { drawable?.toBitmap(width = 128, height = 128)?.asImageBitmap() }.getOrNull()
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(OledPalette.PanelElevated)
+                .border(1.dp, OledPalette.Border, RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (iconBitmap != null) {
+                Image(
+                    bitmap = iconBitmap,
+                    contentDescription = label,
+                    modifier = Modifier.size(52.dp)
+                )
+            } else {
+                Text(label.take(1).uppercase(), color = OledPalette.Cyan, fontWeight = FontWeight.Bold)
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = OledPalette.TextDim,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable
@@ -1768,30 +1838,28 @@ private fun WidgetCropStylingDialog(
 
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
 
-    // Fit the whole widget in the editor so large widgets are never cut off.
+    // Fit the whole widget at its native aspect in the editor so newly added widgets
+    // are always large enough to crop, and "Reset to full widget" fills the editor.
     val previewMaxW = 260.dp
     val previewMaxH = 180.dp
-    val (frameW, frameH) = widget.displayFrameSize()
-    val widgetAspect = (frameW / frameH.coerceAtLeast(1f)).coerceIn(0.35f, 4f)
+    val (baseW, baseH) = hostManager.nativeSize(info)
+    val widgetAspect = baseW.toFloat() / baseH.coerceAtLeast(1)
     val displayWdp = minOf(previewMaxW, previewMaxH * widgetAspect)
     val displayHdp = displayWdp / widgetAspect
     val displayWpx = with(density) { displayWdp.toPx() }
     val displayHpx = with(density) { displayHdp.toPx() }
     val handleHitPx = with(density) { 30.dp.toPx() }
 
-    // Exact same base/transform as MaskActivity: host at provider native size, scaled to
-    // the (zoom-adjusted) frame and fitted to displayWdp x displayHdp with no crop applied.
-    // The crop rectangle therefore marks the exact spot that MaskActivity will show.
-    val (baseW, baseH) = hostManager.nativeSize(info)
-    val fit = minOf(displayWdp.value / frameW, displayHdp.value / frameH).coerceAtLeast(0.05f)
+    // Full widget fills displayWdp x displayHdp uniformly; the cyan crop rectangle
+    // therefore marks the exact normalized region that the mask and live preview show.
     val unCropped = computeWidgetTransform(
         baseW = baseW.toFloat(),
         baseH = baseH.toFloat(),
-        frameW = frameW,
-        frameH = frameH,
-        scaleContent = widget.scaleContent,
+        frameW = baseW.toFloat(),
+        frameH = baseH.toFloat(),
+        scaleContent = true,
         cropX = 0f, cropY = 0f, cropW = 1f, cropH = 1f,
-        extraScale = fit
+        extraScale = minOf(displayWdp.value / baseW, displayHdp.value / baseH).coerceAtLeast(0.05f)
     )
     val hostView = remember(widget.appWidgetId, info) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
@@ -1913,8 +1981,10 @@ private fun WidgetCropStylingDialog(
                                 WidgetHostSurface(
                                     hostManager = hostManager,
                                     hostView = hostView,
+                                    // requiredSize keeps the host at native size even when
+                                    // the editor display box is smaller than baseW x baseH.
                                     modifier = Modifier
-                                        .size(baseW.dp, baseH.dp)
+                                        .requiredSize(baseW.dp, baseH.dp)
                                         .graphicsLayer {
                                             transformOrigin = TransformOrigin(0f, 0f)
                                             scaleX = unCropped.scaleX
