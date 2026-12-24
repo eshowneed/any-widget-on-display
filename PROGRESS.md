@@ -452,3 +452,13 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 - **Local APK (give to user for testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.15.0-crop-tools-v26-run183.apk` (16,571,448 bytes, SHA256 `944206B12905B9F7630E85185AE568A43D013CD15064F8B3986AA30E7CA5055B`). Copy also at `latest-apk\app-debug.apk`.
 - Version: `versionCode 26` / `1.15.0-crop-tools`; same `applicationId` and stable debug signing cert.
 - Pending: on-device verification of crop parity, new-widget previews/corner resize, categorized mask tool panel + info legend, equal card sizes, bottom-placed mask controls guide, and `widgets=N` log.
+
+## Crash fix (2026-12-24) — AdapterView setOnClickListener crash loop (v27, 1.15.1-adapterview-fix)
+- User report: "app is down after I choose a widget, it can't run again" (v26 installed, SM-A525F, sdk=34).
+- Device `adb` is now authorized (`R58R33CWNZB`, `C:\Users\Monib\AppData\Local\Android\Sdk\platform-tools\adb.exe`). Logcat showed a crash loop:
+  `java.lang.RuntimeException: Don't call setOnClickListener for an AdapterView. You probably want setOnItemClickListener instead`
+  → `MaskAppWidgetHostView.disableClicks(WidgetHostManager.kt:234)` → `updateAppWidget` → `AppWidgetHost.createView` → `WidgetHostManager.getHostView` → `SetupScreen.WidgetPreview`.
+- Android's `AdapterView.setOnClickListener()` throws unconditionally (even with `null`). A chosen widget containing an `AdapterView` (list/grid/stack RemoteViews child) therefore crashed during host view creation, and because the widget is saved in DataStore, every relaunch crashed again. Same stack appears on 12-19 (pre-v26), so this is a latent bug, not a v26 regression.
+- Fix in `widget/WidgetHostManager.kt`: never call `setOnClickListener` on `AdapterView<*>` (use `setOnItemClickListener(null)` / `setOnItemLongClickListener(null)` instead); wrap all click-clearing and style application in `runCatching` so no third-party view tree can crash the app; `MaskAppWidgetHostView.dispatchTouchEvent` still returns false so widget clicks never leave the mask.
+- `app/build.gradle.kts`: versionCode 27 / `1.15.1-adapterview-fix`.
+- Pending: push to GitHub main, green CI, download APK locally, report exact path + SHA256, device-verify choosing the problematic widget and relaunch.

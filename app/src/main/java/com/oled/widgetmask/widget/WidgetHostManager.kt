@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
 import android.widget.RemoteViews
 import android.widget.TextView
 import java.util.WeakHashMap
@@ -216,14 +217,15 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
         styleBackgroundMode = mode
         styleWhiteText = whiteText
         styleInitialized = true
-        applyStyle(this)
+        runCatching { applyStyle(this) }
     }
 
     override fun updateAppWidget(remoteViews: RemoteViews?) {
         super.updateAppWidget(remoteViews)
-        disableClicks(this)
+        // Never let a third-party widget view tree crash the host.
+        runCatching { disableClicks(this) }
         // RemoteViews may replace children or repaint backgrounds; re-apply chosen styling.
-        applyStyle(this)
+        runCatching { applyStyle(this) }
     }
 
     override fun onInterceptTouchEvent(ev: android.view.MotionEvent?): Boolean = false
@@ -231,8 +233,16 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
     override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean = false
 
     private fun disableClicks(view: View) {
-        view.setOnClickListener(null)
-        view.setOnLongClickListener(null)
+        // AdapterView (ListView/GridView/StackView/...) throws on ANY setOnClickListener
+        // call — even with null — so never call it there. Touches never reach children
+        // anyway because dispatchTouchEvent above returns false.
+        if (view !is AdapterView<*>) {
+            runCatching { view.setOnClickListener(null) }
+        } else {
+            runCatching { view.setOnItemClickListener(null) }
+            runCatching { view.setOnItemLongClickListener(null) }
+        }
+        runCatching { view.setOnLongClickListener(null) }
         view.isClickable = false
         view.isLongClickable = false
         if (view is ViewGroup) {
