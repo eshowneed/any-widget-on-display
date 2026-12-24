@@ -445,4 +445,10 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 - `SetupScreen.kt`: `WidgetPreview` and `WidgetCropStylingDialog` use the exact same solid base + transform; removed implicit `?: widgets.lastOrNull()` auto-selection (last card no longer bigger); "Mask controls guide" moved to bottom of Display & Power; force-reload icon uses distinct `Refresh` icon and shows spinner.
 - `app/build.gradle.kts`: versionCode 26 / `1.15.0-crop-tools`.
 - Answers to user's questions: last card was bigger because `selected` fell back to `widgets.lastOrNull()`; `widgets=0` in log was a `LaunchedEffect(Unit)` capturing initial null prefs; mask-controls instructions were between Display & Power cards and are now at the bottom.
-- Pending: push to GitHub main, green CI, download APK locally, report exact path + SHA256.
+### Build GREEN + local APK (2026-12-24)
+- Pushed commit `0eab106` ("v1.15.0: solid shared host + unified crop/scale, categorized mask tools") to GitHub `main` using bundled GitHub Desktop git at `C:\Users\Monib\AppData\Local\GitHubDesktop\app-4.0.0\resources\app\git\cmd\git.exe` via temp clone `C:\Users\Monib\AppData\Local\Temp\awod-build` (credential.helper=manager works reliably; no browser upload needed).
+- CI: `Build Debug APK` run **#183**, ID `51541423728`, **SUCCESS** (incl. `Verify APK signing certificate`). https://github.com/eshowneed/any-widget-on-display/actions/runs/51541423728
+- Artifact `oled-widget-mask-debug-apk`: id `17749462295`, ZIP SHA256 `B1BA6FC0C91528C4FF9F07069428600AA8A4BDFC9EDD0256BE66D2A3D5444921` (matches GitHub digest).
+- **Local APK (give to user for testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.15.0-crop-tools-v26-run183.apk` (16,571,448 bytes, SHA256 `944206B12905B9F7630E85185AE568A43D013CD15064F8B3986AA30E7CA5055B`). Copy also at `latest-apk\app-debug.apk`.
+- Version: `versionCode 26` / `1.15.0-crop-tools`; same `applicationId` and stable debug signing cert.
+- Pending: on-device verification of crop parity, new-widget previews/corner resize, categorized mask tool panel + info legend, equal card sizes, bottom-placed mask controls guide, and `widgets=N` log.
