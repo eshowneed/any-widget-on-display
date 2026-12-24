@@ -740,9 +740,9 @@ private fun BoxScope.MaskWidgetItem(
                         .fillMaxSize()
                         .pointerInput(widget.id) {
                             detectTapGestures(
-                                onTap = onSelect,
-                                onLongPress = onSelect,
-                                onDoubleTap = onExitMask
+                                onTap = { onSelect() },
+                                onLongPress = { onSelect() },
+                                onDoubleTap = { onExitMask() }
                             )
                         }
                 )
@@ -753,8 +753,8 @@ private fun BoxScope.MaskWidgetItem(
                     .fillMaxSize()
                     .pointerInput(widget.id) {
                         detectTapGestures(
-                            onLongPress = onSelect,
-                            onDoubleTap = onExitMask
+                            onLongPress = { onSelect() },
+                            onDoubleTap = { onExitMask() }
                         )
                     }
             )
