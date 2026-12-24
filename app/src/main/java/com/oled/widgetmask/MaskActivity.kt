@@ -99,6 +99,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+// Generous bounds so widgets can be moved well past the screen edges in either
+// direction (including downward); the scroll canvas grows to follow offsetYDp.
+private const val MIN_OFFSET_DP = -2000f
+private const val MAX_OFFSET_DP = 4000f
+
 class MaskActivity : ComponentActivity() {
     private lateinit var hostManager: WidgetHostManager
     @Volatile private var lockOnExitEnabled: Boolean = false
@@ -270,8 +275,8 @@ private fun MaskScreen(
         onMove = { dx, dy ->
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) {
-                    it.copy(offsetXDp = (it.offsetXDp + dx).coerceIn(-1200f, 1200f),
-                        offsetYDp = (it.offsetYDp + dy).coerceIn(-1200f, 1200f))
+                    it.copy(offsetXDp = (it.offsetXDp + dx).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
+                        offsetYDp = (it.offsetYDp + dy).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP))
                 }
             }
         },
@@ -283,8 +288,8 @@ private fun MaskScreen(
                         // settings size so maskZoom stays in sync and never jumps.
                         widthDp = (nw / zoomAtStart).coerceIn(120f, 1200f).roundToInt(),
                         heightDp = (nh / zoomAtStart).coerceIn(80f, 1200f).roundToInt(),
-                        offsetXDp = nx.coerceIn(-1200f, 1200f),
-                        offsetYDp = ny.coerceIn(-1200f, 1200f)
+                        offsetXDp = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
+                        offsetYDp = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                     )
                 }
             }
@@ -562,11 +567,11 @@ private fun BoxScope.MaskToolLegend(onDismiss: () -> Unit) {
                 Text("Tap anywhere outside to close.", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA7B8))
                 Spacer(Modifier.height(12.dp))
                 val entries = listOf(
-                    "ZOOM  (magnifier) — quick frame zoom" to null,
-                    "  −  Zoom out frame" to "−",
-                    "  +  Zoom in frame" to "+",
+                    "ZOOM  (magnifier) — solid zoom of frame + widget, independent of scale mode" to null,
+                    "  −  Zoom out widget" to "−",
+                    "  +  Zoom in widget" to "+",
                     "  ↺  Reset zoom to the size set in Widget Control" to "↺",
-                    "SCALE  (aspect ratio) — how the content reacts to resize" to null,
+                    "SCALE  (aspect ratio) — how the widget fits inside the frame when resizing" to null,
                     "  Frame only — keeps native text/icon size" to "□",
                     "  Scale content — text/icons grow with the frame" to "▣",
                     "  Reset — restores Scale content mode" to "Reset",
@@ -665,7 +670,8 @@ private fun BoxScope.MaskWidgetItem(
                 if (selected) Modifier.border(2.dp, Color(0xFF4A90E2), RoundedCornerShape(4.dp))
                 else Modifier
             )
-            .clipToBounds()
+            .clipToBounds(),
+        contentAlignment = Alignment.TopStart
     ) {
         WidgetHostSurface(
             hostManager = hostManager,
@@ -675,6 +681,7 @@ private fun BoxScope.MaskWidgetItem(
             // requiredSize ignores the smaller frame constraints so the host view always
             // lays out at its true native size (no double-shrink of widget content).
             modifier = Modifier
+                .align(Alignment.TopStart)
                 .requiredSize(baseWidth.dp, baseHeight.dp)
                 .graphicsLayer {
                     val t = computeWidgetTransform(
@@ -683,11 +690,16 @@ private fun BoxScope.MaskWidgetItem(
                         frameW = frameWidthDp,
                         frameH = frameHeightDp,
                         scaleContent = widget.scaleContent,
-                        cropX = cropX, cropY = cropY, cropW = cropW, cropH = cropH
+                        cropX = cropX, cropY = cropY, cropW = cropW, cropH = cropH,
+                        // Frame-only mode caps at native size × zoom, so zoom grows both
+                        // frame and content by the same factor in either scale mode.
+                        nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
                     )
                     transformOrigin = TransformOrigin(0f, 0f)
                     scaleX = t.scaleX
                     scaleY = t.scaleY
+                    // RenderNode matrix = Translate * Scale(about pivot 0,0); translation
+                    // is additive in parent coordinates, not multiplied by scale.
                     translationX = t.translationXDp * pxPerDp
                     translationY = t.translationYDp * pxPerDp
                 },
@@ -908,8 +920,8 @@ private fun MaskToolPalette(
                         .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(10.dp))
                         .padding(6.dp)
                 ) {
-                    MaskToolButton(Icons.Filled.Remove, "Zoom out frame", label = "Out", onClick = { actions.onZoomChange(1f / 1.1f) })
-                    MaskToolButton(Icons.Filled.Add, "Zoom in frame", label = "In", onClick = { actions.onZoomChange(1.1f) })
+                    MaskToolButton(Icons.Filled.Remove, "Zoom out widget", label = "Out", onClick = { actions.onZoomChange(1f / 1.1f) })
+                    MaskToolButton(Icons.Filled.Add, "Zoom in widget", label = "In", onClick = { actions.onZoomChange(1.1f) })
                     MaskToolButton(
                         Icons.Filled.RestartAlt,
                         "Reset zoom to settings size",

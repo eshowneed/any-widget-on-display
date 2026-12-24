@@ -6,10 +6,12 @@ import kotlin.math.min
  * Uniform transform mapping a host view laid out at (baseW x baseH) dp into a
  * (frameW x frameH) dp box, optionally showing only the normalized crop rectangle.
  *
- * The chosen region is always fitted uniformly (contain) and centered — never
- * stretched, never enlarged past native size when [nativeSizeOnly] is true, and
- * never clipped away to a corner. Every surface (mask, card preview, live preview,
- * visual crop editor) uses this same math.
+ * [nativeSizeOnly] (Frame scale mode) caps the base scale at [nativeScaleCap] —
+ * native size (1x) at default zoom — so enlarging the frame by resizing does not
+ * enlarge text/icons. Content mode fits the region to the frame. Zoom enters via
+ * the displayed frame size AND [nativeScaleCap] (= maskZoom), so zoom grows the
+ * frame and its content by the exact same factor in both scale modes, independent
+ * of the scale mode. The chosen region is always centered, never stretched.
  */
 data class WidgetTransform(
     val scaleX: Float,
@@ -36,7 +38,8 @@ fun computeWidgetTransform(
     cropW: Float,
     cropH: Float,
     extraScale: Float = 1f,
-    nativeSizeOnly: Boolean = !scaleContent
+    nativeSizeOnly: Boolean = !scaleContent,
+    nativeScaleCap: Float = 1f
 ): WidgetTransform {
     val safeBaseW = baseW.coerceAtLeast(1f)
     val safeBaseH = baseH.coerceAtLeast(1f)
@@ -50,7 +53,7 @@ fun computeWidgetTransform(
     val targetH = (frameH * extraScale).coerceAtLeast(1f)
 
     var scale = min(targetW / srcW, targetH / srcH)
-    if (nativeSizeOnly) scale = min(scale, 1f)
+    if (nativeSizeOnly) scale = min(scale, nativeScaleCap)
     scale = scale.coerceAtLeast(0.01f)
 
     // Center of the selected source region in host coordinates.
