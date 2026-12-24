@@ -46,20 +46,24 @@ fun computeWidgetTransform(
 
     val targetW = (frameW * extraScale).coerceAtLeast(1f)
     val targetH = (frameH * extraScale).coerceAtLeast(1f)
-    // Content mode: uniform "contain" fit of the visible content into the frame
-    // (text/icons grow with the frame). Frame mode: native 1:1 text/icon size.
-    val scale = if (cropActive) {
-        if (scaleContent) {
-            min(targetW / (cw * safeBaseW), targetH / (ch * safeBaseH)).coerceAtLeast(0.01f)
-        } else 1f
-    } else if (scaleContent) {
-        min(targetW / safeBaseW, targetH / safeBaseH).coerceAtLeast(0.01f)
-    } else 1f
+    val effCx = if (cropActive) cx else 0f
+    val effCy = if (cropActive) cy else 0f
+    val effCw = if (cropActive) cw else 1f
+    val effCh = if (cropActive) ch else 1f
+    val srcW = (effCw * safeBaseW).coerceAtLeast(1f)
+    val srcH = (effCh * safeBaseH).coerceAtLeast(1f)
+    // Both modes are uniform (never stretch) and always center the visible region:
+    // Content = contain (whole widget/crop visible), Frame = cover (fills the frame).
+    val scale = if (scaleContent) {
+        min(targetW / srcW, targetH / srcH)
+    } else {
+        maxOf(targetW / srcW, targetH / srcH)
+    }.coerceAtLeast(0.01f)
 
-    val srcLeftDp = (if (cropActive) cx else 0f) * safeBaseW * scale
-    val srcTopDp = (if (cropActive) cy else 0f) * safeBaseH * scale
-    val shownW = (if (cropActive) cw else 1f) * safeBaseW * scale
-    val shownH = (if (cropActive) ch else 1f) * safeBaseH * scale
+    val shownW = srcW * scale
+    val shownH = srcH * scale
+    val srcLeftDp = effCx * safeBaseW * scale
+    val srcTopDp = effCy * safeBaseH * scale
     return WidgetTransform(
         scaleX = scale,
         scaleY = scale,

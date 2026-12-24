@@ -501,3 +501,13 @@ User (on device, v27):
 - Signing cert verified identical to v27 via CI `apksigner --print-certs`: SHA-256 `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b` (same on runs #185 and #189) → installs as update over v27 without clearing data.
 - Artifact `oled-widget-mask-debug-apk` id `17754101692`, digest `sha256:c81b4758a92fee7b3f4e5b1416b23e492c7e9cdc66334c674238226afa770bd8`.
 - **Pending:** on-device verification of all 6 v28 fixes (device `R58R33CWNZB` currently disconnected; `adb devices -l` empty). Useful CI-log access trick: git credential helper (`git.exe credential fill`) provides a PAT for GitHub API log ZIP download (`/actions/runs/<id>/logs`) when `browse` is offline.
+
+## Preview fixes (2026-12-24) — v29 / 1.16.1-preview-fix
+- User report on v28 (device `R58R33CWNZB` reconnected): "there is a problem with preview in all the places (setting, mask)" → clarified: "some widget in default didnt shown at all in the preview, others shown in the preview but very tiny, some (big widgets) only the right down corner is shown".
+- Device inspection confirmed `requiredSize` works (host `FrameLayout` at native size, e.g. 1722x276 px = 656x105 dp via `dumpsys activity -p com.oled.widgetmask com.oled.widgetmask/.MainActivity`), but stored `previewZoom` (up to 3.19) and `previewPanX/Y` (up to 267 px) were being applied to **card previews** (`persistTransform = true`), so cards showed arbitrary zoomed/panned slivers instead of the mask framing. Prefs JSON on device had zoom/pan values 1.67/2.24/1.45/3.19 with pans ±217 px.
+- Second root cause: v28 Frame mode with active crop used `scale = 1f` (native 1:1) with a large negative translation, so large widgets/crops were clipped to a corner/blank inside their frame.
+- Fixes:
+  - `WidgetRenderMath.computeWidgetTransform`: both modes now uniform and centered on the visible (cropped) region — Content = `min` (contain, whole widget/crop visible), Frame = `maxOf` (cover, fills frame). No 1:1 clipping, no huge off-frame offsets.
+  - `SetupScreen.kt` card preview: `persistTransform = false`, removed stale `onPreviewTransform` persistence so card previews are exact miniature copies of the mask (and settings live preview is identical at zoom 1).
+  - `app/build.gradle.kts`: `versionCode = 29`, `versionName = "1.16.1-preview-fix"`.
+- Next: push to `origin main`, verify CI green, download artifact to `latest-apk/`, install over v28 via adb and visually verify all previews.

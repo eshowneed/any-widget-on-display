@@ -633,14 +633,7 @@ fun SetupScreen(
                             selectedWidgetId = item.id
                             showSettingsDialog = true
                         },
-                        onRemove = { pendingRemoveId = item.id },
-                        onPreviewTransform = { z, x, y ->
-                            scope.launch {
-                                MaskPrefsRepo.updateWidget(context, item.id) {
-                                    it.copy(previewZoom = z, previewPanX = x, previewPanY = y)
-                                }
-                            }
-                        }
+                        onRemove = { pendingRemoveId = item.id }
                     )
                 }
             }
@@ -854,8 +847,7 @@ private fun WidgetRow(
     onSelect: () -> Unit,
     onToggleVisible: () -> Unit,
     onOpenSettings: () -> Unit,
-    onRemove: () -> Unit,
-    onPreviewTransform: (zoom: Float, panX: Float, panY: Float) -> Unit
+    onRemove: () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
     Card(
@@ -898,9 +890,7 @@ private fun WidgetRow(
                         widget = widget,
                         hostManager = hostManager,
                         modifier = Modifier.fillMaxSize(),
-                        interactive = selected,
-                        persistTransform = true,
-                        onTransformChange = onPreviewTransform
+                        interactive = selected
                     )
                 }
 
