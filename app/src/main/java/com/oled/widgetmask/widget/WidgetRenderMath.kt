@@ -3,12 +3,13 @@ package com.oled.widgetmask.widget
 import kotlin.math.min
 
 /**
- * Transform that maps a host view laid out at (baseW x baseH) dp into a frame of
- * (frameW x frameH) dp, optionally showing only the normalized crop rectangle.
+ * Uniform transform mapping a host view laid out at (baseW x baseH) dp into a
+ * (frameW x frameH) dp box, optionally showing only the normalized crop rectangle.
  *
- * All mask / live-preview / visual-crop-editor surfaces use this same math so the
- * cropped spot is identical everywhere. Scaling is always uniform (contain), so
- * widget content is never stretched or "compacted".
+ * The chosen region is always fitted uniformly (contain) and centered — never
+ * stretched, never enlarged past native size when [nativeSizeOnly] is true, and
+ * never clipped away to a corner. Every surface (mask, card preview, live preview,
+ * visual crop editor) uses this same math.
  */
 data class WidgetTransform(
     val scaleX: Float,
@@ -34,7 +35,8 @@ fun computeWidgetTransform(
     cropY: Float,
     cropW: Float,
     cropH: Float,
-    extraScale: Float = 1f
+    extraScale: Float = 1f,
+    nativeSizeOnly: Boolean = !scaleContent
 ): WidgetTransform {
     val safeBaseW = baseW.coerceAtLeast(1f)
     val safeBaseH = baseH.coerceAtLeast(1f)
@@ -42,33 +44,23 @@ fun computeWidgetTransform(
     val cy = cropY.coerceIn(0f, 0.95f)
     val cw = cropW.coerceIn(0.05f, 1f - cx)
     val ch = cropH.coerceIn(0.05f, 1f - cy)
-    val cropActive = cx > 0.0001f || cy > 0.0001f || cw < 0.9999f || ch < 0.9999f
-
+    val srcW = (cw * safeBaseW).coerceAtLeast(1f)
+    val srcH = (ch * safeBaseH).coerceAtLeast(1f)
     val targetW = (frameW * extraScale).coerceAtLeast(1f)
     val targetH = (frameH * extraScale).coerceAtLeast(1f)
-    val effCx = if (cropActive) cx else 0f
-    val effCy = if (cropActive) cy else 0f
-    val effCw = if (cropActive) cw else 1f
-    val effCh = if (cropActive) ch else 1f
-    val srcW = (effCw * safeBaseW).coerceAtLeast(1f)
-    val srcH = (effCh * safeBaseH).coerceAtLeast(1f)
-    // Both modes are uniform (never stretch) and always center the visible region:
-    // Content = contain (whole widget/crop visible), Frame = cover (fills the frame).
-    val scale = if (scaleContent) {
-        min(targetW / srcW, targetH / srcH)
-    } else {
-        maxOf(targetW / srcW, targetH / srcH)
-    }.coerceAtLeast(0.01f)
 
-    val shownW = srcW * scale
-    val shownH = srcH * scale
-    val srcLeftDp = effCx * safeBaseW * scale
-    val srcTopDp = effCy * safeBaseH * scale
+    var scale = min(targetW / srcW, targetH / srcH)
+    if (nativeSizeOnly) scale = min(scale, 1f)
+    scale = scale.coerceAtLeast(0.01f)
+
+    // Center of the selected source region in host coordinates.
+    val centerSrcX = (cx + cw / 2f) * safeBaseW
+    val centerSrcY = (cy + ch / 2f) * safeBaseH
     return WidgetTransform(
         scaleX = scale,
         scaleY = scale,
-        translationXDp = (targetW - shownW) / 2f - srcLeftDp,
-        translationYDp = (targetH - shownH) / 2f - srcTopDp
+        translationXDp = targetW / 2f - centerSrcX * scale,
+        translationYDp = targetH / 2f - centerSrcY * scale
     )
 }
 
