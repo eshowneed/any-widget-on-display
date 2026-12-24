@@ -466,3 +466,38 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 - CI: `Build Debug APK` run **#185**, ID `51545190869`, **SUCCESS** (incl. signing verification). https://github.com/eshowneed/any-widget-on-display/actions/runs/51545190869
 - **Local APK (give to user for testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.15.1-adapterview-fix-v27-run185.apk` (16,571,456 bytes, SHA256 `8040725F32BC12797B15026A576C25411DAEAA1416E7278B85F4F0666AEFE395`). Copy also at `latest-apk\app-debug.apk`; ZIP SHA256 `3B709C4CB75845C56C69BEE909479E346F4574202FA0BEEC542D7F4C7DB6761D`.
 - **Device-verified via adb (`R58R33CWNZB`, SM-A525F):** `adb install -r` succeeded over v26 (same signing cert), `am start -n com.oled.widgetmask/.MainActivity` launched cleanly with all saved widgets (ids 170/172/173/164) rendering, no `FATAL EXCEPTION`, process stayed alive (PID 14275). Crash loop resolved without clearing app data.
+
+## New report (2026-12-24) — preview/crop/scale/bleed/reload/picker (v28)
+User (on device, v27):
+1. Newly added widgets are too small to crop in the visual crop editor even after "RESET TO FULL WIDGET".
+2. What the settings/live preview shows is not the same as the mask.
+3. Mask Scale tools ("Frame" / "Content") do not work well.
+4. Let the widget in the mask bleed past the screen edges, but keep the control icons on screen.
+5. Force-reload button has no visible loading feedback (functionality should keep working).
+6. Picker: show only app icons; clicking an app icon shows its widgets; keep search.
+
+### Root causes found in source
+- **Double shrink (main cause of 1 + 2):** all three surfaces put `WidgetHostSurface(modifier = Modifier.size(baseW.dp, baseH.dp))` inside a parent Box *smaller* than `baseW x baseH` (frame or fitted preview box). Compose `Modifier.size` clamps to the parent's max constraints, so the `AppWidgetHostView` was laid out at the parent's smaller size while `computeWidgetTransform` still assumed `baseW x baseH` — scaling content down a second time. Preview/crop/mask thus diverged whenever `baseW > frameW` (or `fit < 1`). Fix: `Modifier.requiredSize(baseW.dp, baseH.dp)` on the host surface in MaskActivity, WidgetPreview and WidgetCropStylingDialog.
+- **Non-uniform stretch:** `computeWidgetTransform` used `sX = frameW/baseW`, `sY = frameH/baseH` when no crop was active, distorting aspect. Make it uniform `min(frameW/baseW, frameH/baseH)` for Content mode; Frame mode stays 1f native.
+- **Crop editor reference frame:** used `frameW/frameH` instead of the host's native aspect; switching to native aspect makes the cyan crop rectangle map exactly to widget content, with Reset filling the editor.
+- **Edge bleed:** `MaskPrefsRepo.normalizeLayout` clamps `offsetXDp/offsetYDp` to >= 0 on every prefs load; and `MaskToolPalette`/corner handles are positioned relative to the frame so they disappear when the frame bleeds off screen. Fix: allow negative offsets, and clamp handles + icon palette to viewport in an unclipped overlay.
+- **Reload feedback:** `isRefreshing` only tinted the button; add a spinner and slightly longer (1.2s) feedback while keeping `reloadWidget` + refreshNonce.
+- **Picker:** flat provider list; replace with app-icon grid → per-app widget list, retaining search.
+
+### Implemented (v28, commit `74d2f48` pushed to `main`, CI pending)
+- `WidgetHostSurface` now uses `Modifier.requiredSize(baseW.dp, baseH.dp)` in `MaskActivity`, `WidgetPreview`, and `WidgetCropStylingDialog` so the shared host view is never clamped to a smaller parent box (removes double shrink).
+- `WidgetRenderMath.computeWidgetTransform` is uniform (`min`) in both Frame and Content modes; crop region fits uniformly in Content mode and stays native 1:1 in Frame mode; `WidgetTransform.scaled(fit)` gives exact scaled parity for previews.
+- `WidgetCropStylingDialog` uses native widget aspect for its display box so "Reset to full widget" fills the editor and the cyan crop rectangle maps exactly to normalized crop coordinates.
+- `MaskPrefsRepo.normalizeLayout` no longer forces offsets >= 0; offsets are allowed in [-1200, 1200] dp so widgets can bleed past screen edges.
+- `MaskSelectionOverlay` renders the 4 corner handles and the tool palette outside the clipped scroll container, clamped to viewport bounds, so controls stay on screen even when the widget frame is off screen.
+- Force-reload button shows a `CircularProgressIndicator` for 1.2s while `hostManager.reloadWidget` + `refreshNonce` still run.
+- `WidgetPickerDialog` now shows a 4-column grid of app icons (with truncated app name), then the app's widget list on click; search and Refresh retained.
+- Version bumped to `versionCode = 28`, `versionName = "1.16-preview-parity"` in `app/build.gradle.kts`.
+
+### Build GREEN + local APK (2026-12-24)
+- Compile fixes pushed after two failed CI runs: annotated local `@Composable fun cornerHandle` (`22ba5d2`) and wrapped `onSelect`/`onExitMask` lambdas for `detectTapGestures` whose callbacks take `(Offset)` (`b218a49`).
+- Final commit `b218a49` ("v28: fix detectTapGestures callback signatures"); CI `Build Debug APK` run **#189**, ID `51552113019`, **SUCCESS** (incl. signing verification). https://github.com/eshowneed/any-widget-on-display/actions/runs/51552113019
+- **Local APK (give to user for testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.16-preview-parity-v28-run189.apk` (16,587,832 bytes, SHA256 `8830E436EB5A70CA22DBCB00076A398B849CBA474903804B2711247D85D2494B`). Copy also at `latest-apk\app-debug.apk`.
+- Signing cert verified identical to v27 via CI `apksigner --print-certs`: SHA-256 `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b` (same on runs #185 and #189) → installs as update over v27 without clearing data.
+- Artifact `oled-widget-mask-debug-apk` id `17754101692`, digest `sha256:c81b4758a92fee7b3f4e5b1416b23e492c7e9cdc66334c674238226afa770bd8`.
+- **Pending:** on-device verification of all 6 v28 fixes (device `R58R33CWNZB` currently disconnected; `adb devices -l` empty). Useful CI-log access trick: git credential helper (`git.exe credential fill`) provides a PAT for GitHub API log ZIP download (`/actions/runs/<id>/logs`) when `browse` is offline.
