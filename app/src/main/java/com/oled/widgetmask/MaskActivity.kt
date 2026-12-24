@@ -88,6 +88,7 @@ import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.MaskWidget
 import com.oled.widgetmask.widget.WidgetHostManager
 import com.oled.widgetmask.widget.WidgetHostSurface
+import com.oled.widgetmask.util.DebugLog
 import com.oled.widgetmask.widget.computeWidgetTransform
 import com.oled.widgetmask.widget.displayFrameSize
 import kotlinx.coroutines.delay
@@ -399,7 +400,10 @@ private fun MaskScreen(
         if (!restoredScroll) return@LaunchedEffect
         snapshotFlow { scrollState.value }
             .distinctUntilChanged()
-            .collect { MaskPrefsRepo.setMaskScrollY(context, it) }
+            .collect {
+                if (BuildConfig.DEBUG) DebugLog.log("geom-mask", "scrollPx=$it maxPx=${scrollState.maxValue}")
+                MaskPrefsRepo.setMaskScrollY(context, it)
+            }
     }
 
     BoxWithConstraints(
@@ -653,6 +657,23 @@ private fun BoxScope.MaskWidgetItem(
     val cropY = widget.cropY.coerceIn(0f, 1f)
     val cropW = widget.cropWidth.coerceIn(0.05f, 1f)
     val cropH = widget.cropHeight.coerceIn(0.05f, 1f)
+
+    if (BuildConfig.DEBUG) {
+        val dbgT = computeWidgetTransform(
+            baseW = baseWidth.toFloat(), baseH = baseHeight.toFloat(),
+            frameW = frameWidthDp, frameH = frameHeightDp,
+            scaleContent = widget.scaleContent,
+            cropX = cropX, cropY = cropY, cropW = cropW, cropH = cropH
+        )
+        LaunchedEffect(widget.id, baseWidth, baseHeight, frameWidthDp, frameHeightDp, xDp, yDp, cropX, cropY, cropW, cropH) {
+            DebugLog.log(
+                "geom-mask",
+                "id=${widget.appWidgetId} base=${baseWidth}x${baseHeight} frame=${frameWidthDp}x${frameHeightDp} " +
+                    "xy=$xDp,$yDp crop=$cropX,$cropY,$cropW,$cropH sc=${widget.scaleContent} " +
+                    "t=${dbgT.scaleX},${dbgT.scaleY},${dbgT.translationXDp},${dbgT.translationYDp}"
+            )
+        }
+    }
 
     // Frame, content and handles share exactly the same box, so the frame always follows
     // the widget when it moves or resizes. No extra padding is applied to the frame.

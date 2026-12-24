@@ -1027,6 +1027,17 @@ private fun WidgetPreview(
                 scaleContent = widget.scaleContent,
                 cropX = effCropX, cropY = effCropY, cropW = effCropW, cropH = effCropH
             ).scaled(fit)
+            if (BuildConfig.DEBUG) {
+                LaunchedEffect(widget.id, baseW, baseH, frameW, frameH, fit, effCropX, effCropY, effCropW, effCropH) {
+                    com.oled.widgetmask.util.DebugLog.log(
+                        "geom-prev",
+                        "id=${widget.appWidgetId} base=${baseW}x${baseH} frame=${frameW}x${frameH} " +
+                            "box=${maxWidth.value}x${maxHeight.value} fit=$fit crop=$effCropX,$effCropY,$effCropW,$effCropH " +
+                            "sc=${widget.scaleContent} t=${t.scaleX},${t.scaleY},${t.translationXDp},${t.translationYDp} " +
+                            "zoom=$userZoom pan=$panX,$panY"
+                    )
+                }
+            }
 
             val maxPanX = (clipW * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
             val maxPanY = (clipH * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
