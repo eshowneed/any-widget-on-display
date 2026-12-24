@@ -29,6 +29,27 @@ private const val MASK_HOST_ID = 0x4F4C4544 // "OLED"
 class WidgetHostManager(private val context: Context) {
     private val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context)
     val host: AppWidgetHost = MaskAppWidgetHost(context)
+    // AppWidgetHost.mViews keeps only ONE host view per appWidgetId. Recreating a view
+    // for the same id in every preview replaces that entry, so older previews stop
+    // receiving RemoteViews updates. Keep a single shared instance per id instead.
+    private val cachedViews = HashMap<Int, AppWidgetHostView>()
+    // Surfaces (card preview, settings preview, crop editor, mask) that currently display
+    // the cached host view. When one leaves composition, the view is reattached to the
+    // most recently registered surface so previews never go blank after closing a dialog.
+    private val hostContainers = HashMap<Int, LinkedHashMap<android.view.ViewGroup, () -> Unit>>()
+
+    @Synchronized
+    fun registerHostContainer(appWidgetId: Int, container: android.view.ViewGroup, reattach: () -> Unit) {
+        hostContainers.getOrPut(appWidgetId) { LinkedHashMap() }[container] = reattach
+    }
+
+    @Synchronized
+    fun unregisterHostContainer(appWidgetId: Int, container: android.view.ViewGroup) {
+        val map = hostContainers[appWidgetId] ?: return
+        map.remove(container)
+        val reattach = map.values.lastOrNull()
+        if (reattach != null) reattach() else hostContainers.remove(appWidgetId)
+    }
 
     fun startListening() {
         host.startListening()
@@ -41,7 +62,22 @@ class WidgetHostManager(private val context: Context) {
     fun allocateId(): Int = host.allocateAppWidgetId()
 
     fun deleteId(appWidgetId: Int) {
+        synchronized(this) { cachedViews.remove(appWidgetId) }
         host.deleteAppWidgetId(appWidgetId)
+    }
+
+    /** Provider's native minimum layout size in dp (used by mask and all previews). */
+    fun nativeSize(info: AppWidgetProviderInfo?): Pair<Int, Int> =
+        (info?.minWidth?.coerceAtLeast(120) ?: 240) to (info?.minHeight?.coerceAtLeast(80) ?: 120)
+
+    /** One host view per appWidgetId, laid out at native size and shared by all surfaces. */
+    @Synchronized
+    fun getHostView(info: AppWidgetProviderInfo, appWidgetId: Int): AppWidgetHostView {
+        cachedViews[appWidgetId]?.let { return it }
+        val (w, h) = nativeSize(info)
+        val view = createHostView(info, appWidgetId, w, h)
+        cachedViews[appWidgetId] = view
+        return view
     }
 
     fun getInfo(appWidgetId: Int): AppWidgetProviderInfo? = appWidgetManager.getAppWidgetInfo(appWidgetId)
@@ -140,6 +176,21 @@ class WidgetHostManager(private val context: Context) {
         ).toInt()
     }
 
+}
+
+/** Attach a single cached host view into the given Compose-owned container. */
+fun reattachHostView(hostView: AppWidgetHostView, container: android.view.ViewGroup) {
+    (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
+    if (hostView.parent !== container) {
+        container.removeAllViews()
+        container.addView(
+            hostView,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
 }
 
 /**

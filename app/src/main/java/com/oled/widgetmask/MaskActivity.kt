@@ -14,34 +14,45 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -54,23 +65,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.oled.widgetmask.ui.theme.OledWidgetMaskTheme
 import com.oled.widgetmask.ui.PixelSkipOverlay
 import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.MaskWidget
 import com.oled.widgetmask.widget.WidgetHostManager
+import com.oled.widgetmask.widget.WidgetHostSurface
+import com.oled.widgetmask.widget.computeWidgetTransform
+import com.oled.widgetmask.widget.displayFrameSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -202,7 +218,11 @@ private fun MaskScreen(
     val prefs by MaskPrefsRepo.flow(context).collectAsState(initial = null)
     val p = prefs
 
-    LaunchedEffect(Unit) { MaskPrefsRepo.ensureMigrated(context); com.oled.widgetmask.util.DebugLog.log("mask", "open widgets=${p?.widgets?.size ?: 0}") }
+    LaunchedEffect(Unit) { MaskPrefsRepo.ensureMigrated(context) }
+    // Log after prefs emit; logging inside LaunchedEffect(Unit) always saw the initial null and printed 0.
+    LaunchedEffect(p != null) {
+        if (p != null) com.oled.widgetmask.util.DebugLog.log("mask", "open widgets=${p.widgets.size}")
+    }
     LaunchedEffect(p?.lockScreenOnMaskExit) { onLockOnExitChanged(p?.lockScreenOnMaskExit == true) }
 
     // Burn-in: horizontal only, tiny vertical (global).
@@ -228,7 +248,10 @@ private fun MaskScreen(
     val visibleWidgets = remember(widgets) { widgets.filter { it.visible } }
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var editMode by remember { mutableStateOf(false) }
+    var showToolHelp by remember { mutableStateOf(false) }
     var pendingRemoveId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(editMode) { if (!editMode) showToolHelp = false }
     val refreshNonces = remember { androidx.compose.runtime.mutableStateMapOf<Long, Int>() }
     var refreshingWidgetId by remember { mutableStateOf<Long?>(null) }
 
@@ -326,7 +349,10 @@ private fun MaskScreen(
             .background(Color.Black)
     ) {
         val viewportHeightDp = maxHeight
-        val contentBottomDp = visibleWidgets.maxOfOrNull { w -> w.offsetYDp + w.heightDp + 260f } ?: 0f
+        val contentBottomDp = visibleWidgets.maxOfOrNull { w ->
+            val (_, fh) = w.displayFrameSize()
+            w.offsetYDp + fh + 260f
+        } ?: 0f
         val canvasHeight = maxOf(viewportHeightDp, contentBottomDp.dp, (viewportHeightDp.value + 200f).dp)
 
         Box(
@@ -383,12 +409,14 @@ private fun MaskScreen(
                                         }
                                     }
                                 },
-                                onResize = { nx, ny, nw, nh ->
+                                onResize = { nx, ny, nw, nh, zoomAtStart ->
                                     scope.launch {
                                         MaskPrefsRepo.updateWidget(context, widget.id) {
                                             it.copy(
-                                                widthDp = nw.coerceIn(120, 1200),
-                                                heightDp = nh.coerceIn(80, 1200),
+                                                // nw/nh are displayed-frame dp at zoomAtStart; convert back to
+                                                // settings size so maskZoom stays in sync and never jumps.
+                                                widthDp = (nw / zoomAtStart).coerceIn(120f, 1200f).roundToInt(),
+                                                heightDp = (nh / zoomAtStart).coerceIn(80f, 1200f).roundToInt(),
                                                 offsetXDp = nx,
                                                 offsetYDp = ny
                                             )
@@ -421,6 +449,12 @@ private fun MaskScreen(
                                         MaskPrefsRepo.updateWidget(context, widget.id) { it.copy(maskZoom = 1f) }
                                     }
                                 },
+                                onResetScaleMode = {
+                                    scope.launch {
+                                        MaskPrefsRepo.updateWidget(context, widget.id) { it.copy(scaleContent = true) }
+                                    }
+                                },
+                                onToggleHelp = { showToolHelp = !showToolHelp },
                                 onExitMask = exitMask,
                                 refreshNonce = refreshNonces[widget.id] ?: 0,
                                 isRefreshing = refreshingWidgetId == widget.id
@@ -431,6 +465,78 @@ private fun MaskScreen(
 
                 // OLED power saver: black dither mask over the whole display.
                 PixelSkipOverlay(percent = p?.pixelSkipPercent ?: 0)
+            }
+        }
+        if (showToolHelp) MaskToolLegend(onDismiss = { showToolHelp = false })
+    }
+}
+
+@Composable
+private fun BoxScope.MaskToolLegend(onDismiss: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.84f))
+            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .clickable { }
+                .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1018)),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp)
+            ) {
+                Text("MASK TOOLS GUIDE", color = Color(0xFF4A90E2), fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("Tap anywhere outside to close.", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA7B8))
+                Spacer(Modifier.height(12.dp))
+                val entries = listOf(
+                    "ZOOM  (magnifier) — quick frame zoom" to null,
+                    "  −  Zoom out frame" to "−",
+                    "  +  Zoom in frame" to "+",
+                    "  ↺  Reset zoom to the size set in Widget Control" to "↺",
+                    "SCALE  (aspect ratio) — how the content reacts to resize" to null,
+                    "  Frame only — keeps native text/icon size" to "□",
+                    "  Scale content — text/icons grow with the frame" to "▣",
+                    "  Reset — restores Scale content mode" to "Reset",
+                    "REFRESH  (circular arrow) — ask the source app to reload this widget" to "↻",
+                    "INFO  (i) — show or hide this guide" to "i",
+                    "X  (red) — remove this widget from the mask" to "X",
+                    "CORNER SQUARES — drag any corner to resize; the frame follows the widget" to "◻",
+                    "DRAG INSIDE FRAME — move widget · DOUBLE-TAP — exit mask" to null
+                )
+                entries.forEach { (text, badge) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (badge != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xCC101018))
+                                    .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(badge, color = Color.White, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(text, style = MaterialTheme.typography.bodySmall, color = Color(0xFFD8E2EE))
+                    }
+                }
             }
         }
     }
@@ -446,37 +552,39 @@ private fun BoxScope.MaskWidgetItem(
     nudgeY: Int,
     onSelect: () -> Unit,
     onMove: (dxDp: Float, dyDp: Float) -> Unit,
-    onResize: (xDp: Float, yDp: Float, widthDp: Int, heightDp: Int) -> Unit,
+    onResize: (xDp: Float, yDp: Float, widthDp: Float, heightDp: Float, zoomAtStart: Float) -> Unit,
     onRemove: () -> Unit,
     onRefresh: () -> Unit,
     onToggleScaleContent: () -> Unit,
     onZoomChange: (factor: Float) -> Unit,
     onZoomReset: () -> Unit,
+    onResetScaleMode: () -> Unit,
+    onToggleHelp: () -> Unit,
     onExitMask: () -> Unit,
     refreshNonce: Int = 0,
     isRefreshing: Boolean = false
 ) {
     val density = LocalDensity.current
+    val pxPerDp = density.density
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
-    // The host renders at the provider's native size; the resize handle changes only the
-    // visual scale. This makes widget text and icons grow/shrink with the frame instead of
-    // staying at their original sp size inside a bigger empty box.
-    val baseWidth = info?.minWidth?.coerceAtLeast(120) ?: widget.widthDp
-    val baseHeight = info?.minHeight?.coerceAtLeast(80) ?: widget.heightDp
-    val hostView = remember(widget.appWidgetId, baseWidth, baseHeight, refreshNonce) {
-        info?.let { hostManager.createHostView(it, widget.appWidgetId, baseWidth, baseHeight) }
-    }
-
-    DisposableEffect(hostView, baseWidth, baseHeight) {
-        if (hostView != null) hostManager.updateSize(hostView, baseWidth, baseHeight)
-        onDispose { }
+    // One cached host view per appWidgetId at the provider's native size, shared with
+    // every preview. Visual scale/crop is applied uniformly via computeWidgetTransform.
+    val (baseWidth, baseHeight) = hostManager.nativeSize(info)
+    val hostView = remember(widget.appWidgetId, info, refreshNonce) {
+        info?.let { hostManager.getHostView(it, widget.appWidgetId) }
     }
 
     val zoom = widget.maskZoom.coerceIn(0.5f, 3f)
-    val frameWidthDp = (widget.widthDp * zoom).coerceIn(80f, 1400f)
-    val frameHeightDp = (widget.heightDp * zoom).coerceIn(60f, 1400f)
-    val xDp = widget.offsetXDp + nudgeX
-    val yDp = widget.offsetYDp + nudgeY
+    val (prefFrameWidthDp, prefFrameHeightDp) = widget.displayFrameSize()
+    // Live drag geometry keeps the frame glued to the finger even while DataStore writes
+    // are in flight (fixes "widget scales but the frame sometimes does not move").
+    var dragFrame by remember(widget.id) { mutableStateOf<FloatArray?>(null) }
+    val activeX = dragFrame?.get(0) ?: widget.offsetXDp
+    val activeY = dragFrame?.get(1) ?: widget.offsetYDp
+    val frameWidthDp = dragFrame?.get(2) ?: prefFrameWidthDp
+    val frameHeightDp = dragFrame?.get(3) ?: prefFrameHeightDp
+    val xDp = activeX + nudgeX
+    val yDp = activeY + nudgeY
 
     if (hostView == null) {
         // Keep missing widgets silent: no text, just an empty black slot.
@@ -509,41 +617,37 @@ private fun BoxScope.MaskWidgetItem(
             )
             .clipToBounds()
     ) {
-        AndroidView(
-            factory = { _ ->
-                (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
-                hostView.apply {
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    // Prevent widget PendingIntent clicks from leaving the mask.
-                    isClickable = false
-                    isLongClickable = false
-                    isFocusable = false
-                    isFocusableInTouchMode = false
-                }
-            },
-            update = { view ->
-                hostManager.updateSize(view, baseWidth, baseHeight)
+        WidgetHostSurface(
+            hostManager = hostManager,
+            hostView = hostView,
+            // Same uniform, exact-crop transform as Widget Control live preview and the
+            // visual crop editor. No stretching or compacting of widget content.
+            modifier = Modifier
+                .size(baseWidth.dp, baseHeight.dp)
+                .graphicsLayer {
+                    val t = computeWidgetTransform(
+                        baseW = baseWidth.toFloat(),
+                        baseH = baseHeight.toFloat(),
+                        frameW = frameWidthDp,
+                        frameH = frameHeightDp,
+                        scaleContent = widget.scaleContent,
+                        cropX = cropX, cropY = cropY, cropW = cropW, cropH = cropH
+                    )
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = t.scaleX
+                    scaleY = t.scaleY
+                    translationX = t.translationXDp * pxPerDp
+                    translationY = t.translationYDp * pxPerDp
+                },
+            onUpdate = { view ->
                 hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
+                view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                // Prevent widget PendingIntent clicks from leaving the mask.
                 view.isClickable = false
                 view.isLongClickable = false
                 view.isFocusable = false
                 view.isFocusableInTouchMode = false
-            },
-            // Crop changes only the visible window. scaleContent decides whether the
-            // resize handle also grows/shrinks text and icons.
-            modifier = Modifier
-                .size(baseWidth.dp, baseHeight.dp)
-                .graphicsLayer {
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    val contentScaleX = if (widget.scaleContent) frameWidthDp / baseWidth else 1f
-                    val contentScaleY = if (widget.scaleContent) frameHeightDp / baseHeight else 1f
-                    val sx = contentScaleX / cropW
-                    val sy = contentScaleY / cropH
-                    scaleX = sx
-                    scaleY = sy
-                    translationX = -cropX * size.width * sx
-                    translationY = -cropY * size.height * sy
-                }
+            }
         )
 
         // Widget touches stay inside the mask. In edit mode they select/move;
@@ -554,12 +658,28 @@ private fun BoxScope.MaskWidgetItem(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(widget.id) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                val dxDp = with(density) { dragAmount.x.toDp().value }
-                                val dyDp = with(density) { dragAmount.y.toDp().value }
-                                onMove(dxDp, dyDp)
-                            }
+                            var start: FloatArray? = null
+                            var accDx = 0f
+                            var accDy = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    start = floatArrayOf(widget.offsetXDp, widget.offsetYDp, frameWidthDp, frameHeightDp)
+                                    accDx = 0f; accDy = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    accDx += with(density) { dragAmount.x.toDp().value }
+                                    accDy += with(density) { dragAmount.y.toDp().value }
+                                    val s = start ?: return@detectDragGestures
+                                    dragFrame = floatArrayOf(s[0] + accDx, s[1] + accDy, s[2], s[3])
+                                },
+                                onDragEnd = {
+                                    if (accDx != 0f || accDy != 0f) onMove(accDx, accDy)
+                                    dragFrame = null
+                                    start = null
+                                },
+                                onDragCancel = { dragFrame = null; start = null }
+                            )
                         }
                 )
             } else {
@@ -590,40 +710,39 @@ private fun BoxScope.MaskWidgetItem(
     }
 
     if (selected) {
-        // Geometry is captured once per drag so async prefs writes during the drag
-        // cannot skew the rectangle we are computing from.
-        var start by remember(widget.id) { mutableStateOf<FloatArray?>(null) }
-        var accDx by remember(widget.id) { mutableStateOf(0f) }
-        var accDy by remember(widget.id) { mutableStateOf(0f) }
+        val handleSize = 26.dp
+        var start: FloatArray? = null
+        var dragZoom = zoom
 
-        fun commitCorner(corner: Int) {
-            val s = start ?: return
+        fun cornerGeometry(corner: Int, dx: Float, dy: Float): FloatArray {
+            val s = start ?: return floatArrayOf(activeX, activeY, frameWidthDp, frameHeightDp)
             val sx = s[0]; val sy = s[1]; val sw = s[2]; val sh = s[3]
-            val dx = accDx; val dy = accDy
+            val minW = 120f * dragZoom; val maxW = 1200f * dragZoom
+            val minH = 80f * dragZoom; val maxH = 1200f * dragZoom
             var nx = sx; var ny = sy; var nw = sw; var nh = sh
             when (corner) {
-                1 -> { // top-left: right/bottom edges stay pinned
-                    nw = (sw - dx).coerceIn(120f, 1200f)
-                    nh = (sh - dy).coerceIn(80f, 1200f)
+                1 -> { // top-left: bottom-right corner stays pinned
+                    nw = (sw - dx).coerceIn(minW, maxW)
+                    nh = (sh - dy).coerceIn(minH, maxH)
                     nx = sx + sw - nw
                     ny = sy + sh - nh
                 }
-                2 -> { // top-right: left/bottom edges stay pinned
-                    nw = (sw + dx).coerceIn(120f, 1200f)
-                    nh = (sh - dy).coerceIn(80f, 1200f)
+                2 -> { // top-right: bottom-left corner stays pinned
+                    nw = (sw + dx).coerceIn(minW, maxW)
+                    nh = (sh - dy).coerceIn(minH, maxH)
                     ny = sy + sh - nh
                 }
-                3 -> { // bottom-left: right/top edges stay pinned
-                    nw = (sw - dx).coerceIn(120f, 1200f)
-                    nh = (sh + dy).coerceIn(80f, 1200f)
+                3 -> { // bottom-left: top-right corner stays pinned
+                    nw = (sw - dx).coerceIn(minW, maxW)
+                    nh = (sh + dy).coerceIn(minH, maxH)
                     nx = sx + sw - nw
                 }
-                else -> { // bottom-right: left/top edges stay pinned
-                    nw = (sw + dx).coerceIn(120f, 1200f)
-                    nh = (sh + dy).coerceIn(80f, 1200f)
+                else -> { // bottom-right: top-left corner stays pinned
+                    nw = (sw + dx).coerceIn(minW, maxW)
+                    nh = (sh + dy).coerceIn(minH, maxH)
                 }
             }
-            onResize(nx, ny, nw.roundToInt(), nh.roundToInt())
+            return floatArrayOf(nx, ny, nw, nh)
         }
 
         fun cornerHandle(corner: Int, alignment: Alignment): Modifier = Modifier
@@ -631,26 +750,35 @@ private fun BoxScope.MaskWidgetItem(
             .size(handleSize)
             .background(Color(0xFF4A90E2), RoundedCornerShape(4.dp))
             .pointerInput(widget.id) {
+                var accDx = 0f
+                var accDy = 0f
                 detectDragGestures(
                     onDragStart = {
-                        start = floatArrayOf(
-                            widget.offsetXDp, widget.offsetYDp,
-                            widget.widthDp.toFloat(), widget.heightDp.toFloat()
-                        )
-                        accDx = 0f
-                        accDy = 0f
+                        // Capture the DISPLAYED frame (widthDp * maskZoom), never the raw
+                        // settings width. Prevents the handle jumping back on the next touch.
+                        dragZoom = zoom
+                        start = floatArrayOf(widget.offsetXDp, widget.offsetYDp, frameWidthDp, frameHeightDp)
+                        accDx = 0f; accDy = 0f
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
                         accDx += with(density) { dragAmount.x.toDp().value }
                         accDy += with(density) { dragAmount.y.toDp().value }
-                        commitCorner(corner)
+                        dragFrame = cornerGeometry(corner, accDx, accDy)
                     },
-                    onDragEnd = { start = null }
+                    onDragEnd = {
+                        val g = cornerGeometry(corner, accDx, accDy)
+                        if (accDx != 0f || accDy != 0f) {
+                            onResize(g[0], g[1], g[2], g[3], dragZoom)
+                        }
+                        dragFrame = null
+                        start = null
+                    },
+                    onDragCancel = { dragFrame = null; start = null }
                 )
             }
 
-        // Unclipped overlay: four distinct corner handles plus the remove button.
+        // Unclipped overlay: four corner handles + categorized photo-editor tool palette.
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -661,127 +789,177 @@ private fun BoxScope.MaskWidgetItem(
             Box(cornerHandle(2, Alignment.TopEnd))
             Box(cornerHandle(3, Alignment.BottomStart))
             Box(cornerHandle(4, Alignment.BottomEnd))
-            // Small action icons on the resize frame (beside the delete X).
-            // Positioned outside the widget box so they don't cover content.
-            val actionTop = if (yDp.dp >= 40.dp) (-36).dp else frameHeightDp.dp + 6.dp
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset { IntOffset(0, actionTop.roundToPx()) },
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Quick frame zoom (selected widget). Default/reset = size set in settings.
-                Box(
+
+            MaskToolPalette(
+                widget = widget,
+                zoom = zoom,
+                yDp = yDp,
+                frameHeightDp = frameHeightDp,
+                isRefreshing = isRefreshing,
+                onZoomChange = onZoomChange,
+                onZoomReset = onZoomReset,
+                onToggleScaleContent = onToggleScaleContent,
+                onResetScaleMode = onResetScaleMode,
+                onRefresh = onRefresh,
+                onRemove = onRemove,
+                onToggleHelp = onToggleHelp
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.MaskToolPalette(
+    widget: MaskWidget,
+    zoom: Float,
+    yDp: Float,
+    frameHeightDp: Float,
+    isRefreshing: Boolean,
+    onZoomChange: (Float) -> Unit,
+    onZoomReset: () -> Unit,
+    onToggleScaleContent: () -> Unit,
+    onResetScaleMode: () -> Unit,
+    onRefresh: () -> Unit,
+    onRemove: () -> Unit,
+    onToggleHelp: () -> Unit
+) {
+    var openCategory by remember(widget.id) { mutableStateOf(0) } // 0 none, 1 zoom, 2 scale
+    val placeAbove = yDp >= 150f
+    val subPanel: (@Composable () -> Unit)? = when (openCategory) {
+        1 -> {
+            {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .size(handleSize)
-                        .background(Color(0xCC101018), RoundedCornerShape(6.dp))
-                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
-                        .pointerInput(widget.id) { detectTapGestures(onTap = { onZoomChange(1f / 1.1f) }) },
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xEE080C12))
+                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(10.dp))
+                        .padding(6.dp)
                 ) {
-                    Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out frame", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(handleSize)
-                        .background(Color(0xCC101018), RoundedCornerShape(6.dp))
-                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
-                        .pointerInput(widget.id) { detectTapGestures(onTap = { onZoomChange(1.1f) }) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in frame", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(handleSize)
-                        .background(if (kotlin.math.abs(zoom - 1f) < 0.01f) Color(0x334A90E2) else Color(0xCC101018), RoundedCornerShape(6.dp))
-                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
-                        .pointerInput(widget.id) { detectTapGestures(onTap = { onZoomReset() }) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.RestartAlt, contentDescription = "Reset to default size", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-                // Scale type: frame only (keep native text/icon size).
-                Box(
-                    modifier = Modifier
-                        .size(handleSize)
-                        .background(
-                            if (!widget.scaleContent) Color(0xFF4A90E2) else Color(0xCC101018),
-                            RoundedCornerShape(6.dp)
-                        )
-                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
-                        .pointerInput(widget.id, widget.scaleContent) {
-                            detectTapGestures(onTap = { if (widget.scaleContent) onToggleScaleContent() })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CropFree,
-                        contentDescription = "Frame only",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                    MaskToolButton(Icons.Filled.Remove, "Zoom out frame", label = "Out", onClick = { onZoomChange(1f / 1.1f) })
+                    MaskToolButton(Icons.Filled.Add, "Zoom in frame", label = "In", onClick = { onZoomChange(1.1f) })
+                    MaskToolButton(
+                        Icons.Filled.RestartAlt,
+                        "Reset zoom to settings size",
+                        label = "Reset",
+                        active = kotlin.math.abs(zoom - 1f) < 0.01f,
+                        onClick = onZoomReset
                     )
-                }
-                // Scale type: scale content with frame.
-                Box(
-                    modifier = Modifier
-                        .size(handleSize)
-                        .background(
-                            if (widget.scaleContent) Color(0xFF4A90E2) else Color(0xCC101018),
-                            RoundedCornerShape(6.dp)
-                        )
-                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(6.dp))
-                        .pointerInput(widget.id, widget.scaleContent) {
-                            detectTapGestures(onTap = { if (!widget.scaleContent) onToggleScaleContent() })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ZoomIn,
-                        contentDescription = "Scale content",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                // Manual refresh (best-effort; provider must handle ACTION_APPWIDGET_UPDATE).
-                Box(
-                    modifier = Modifier
-                        .size(handleSize)
-                        .background(Color(0xCC101018), RoundedCornerShape(6.dp))
-                        .border(1.dp, if (isRefreshing) Color(0xFF7CFFB2) else Color(0xFF4A90E2), RoundedCornerShape(6.dp))
-                        .pointerInput(widget.id, isRefreshing) {
-                            detectTapGestures(onTap = { if (!isRefreshing) onRefresh() })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isRefreshing) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            color = Color(0xFF7CFFB2),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Force reload",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(handleSize)
-                        .background(Color(0xFFE53935), RoundedCornerShape(6.dp))
-                        .pointerInput(widget.id) {
-                            detectTapGestures(onTap = { onRemove() })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(text = "X", color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
             }
+        }
+        2 -> {
+            {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xEE080C12))
+                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(10.dp))
+                        .padding(6.dp)
+                ) {
+                    MaskToolButton(
+                        Icons.Filled.CropFree,
+                        "Frame only: keep native text size",
+                        label = "Frame",
+                        active = !widget.scaleContent,
+                        onClick = { if (widget.scaleContent) onToggleScaleContent() }
+                    )
+                    MaskToolButton(
+                        Icons.Filled.PhotoSizeSelectLarge,
+                        "Scale content: text grows with frame",
+                        label = "Content",
+                        active = widget.scaleContent,
+                        onClick = { if (!widget.scaleContent) onToggleScaleContent() }
+                    )
+                    MaskToolButton(
+                        icon = null,
+                        contentDescription = "Reset scale mode to Scale content",
+                        label = "Reset",
+                        active = widget.scaleContent,
+                        onClick = onResetScaleMode
+                    )
+                }
+            }
+        }
+        else -> null
+    }
+
+    val topOffset = if (placeAbove) {
+        if (subPanel == null) (-50).dp else (-106).dp
+    } else {
+        frameHeightDp.dp + 6.dp
+    }
+    Column(
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .offset { IntOffset(0, topOffset.roundToPx()) },
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (placeAbove) subPanel?.invoke()
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            MaskToolButton(
+                Icons.Filled.ZoomIn, "Zoom tools (expand)",
+                active = openCategory == 1,
+                onClick = { openCategory = if (openCategory == 1) 0 else 1 }
+            )
+            MaskToolButton(
+                Icons.Filled.AspectRatio, "Scale tools (expand)",
+                active = openCategory == 2,
+                onClick = { openCategory = if (openCategory == 2) 0 else 2 }
+            )
+            MaskToolButton(
+                Icons.Filled.Refresh, "Force reload widget",
+                active = isRefreshing,
+                enabled = !isRefreshing,
+                onClick = onRefresh
+            )
+            MaskToolButton(Icons.Filled.Info, "Show tools guide", onClick = onToggleHelp)
+            MaskToolButton(Icons.Filled.Close, "Remove widget", danger = true, onClick = onRemove)
+        }
+        if (!placeAbove) subPanel?.invoke()
+    }
+}
+
+@Composable
+private fun MaskToolButton(
+    icon: ImageVector?,
+    contentDescription: String,
+    label: String? = null,
+    active: Boolean = false,
+    danger: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val border = when {
+        danger -> Color(0xFFE53935)
+        active -> Color(0xFF7CFFB2)
+        else -> Color(0xFF4A90E2)
+    }
+    val bg = when {
+        danger -> Color(0xCC3A1010)
+        active -> Color(0xFF4A90E2)
+        else -> Color(0xCC101018)
+    }
+    Column(
+        modifier = Modifier
+            .width(if (label == null) 36.dp else 56.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(16.dp))
+        }
+        if (label != null) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
         }
     }
 }

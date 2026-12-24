@@ -419,3 +419,30 @@ es/xml/device_admin_lock.xml + manifest receiver) because Android cannot lock si
 - Fix: added per-widget `maskZoom` (default 1.0, persisted in prefs). In mask edit mode selected widget shows zoom-out / zoom-in / reset icons; reset restores the settings size (`maskZoom=1.0`). Frame renders at `widthDp*maskZoom`/`heightDp*maskZoom` and uses same scaleContent/crop logic.
 - Also started Play/Redmi compatibility prep (manifest/build hardening). No 24/7 background polling added; auto-sync remains opt-in and only while mask is open.
 - Build pushed to main for CI; APK downloaded after green run (see local path below).
+
+## Update (2026-12-24) — crop parity, new-widget resize/host bugs, categorized mask tool panel (v26, 1.15.0-crop-tools)
+
+### User report (log: v1.14.0-zoom-play / 25, SM-A525F, sdk=34)
+1. Visual crop editor → apply → Widget Control live preview (matches mask) shows a different spot than the crop rectangle; looks like content is compacted/stretched.
+2. Newly added widgets break in previews; dragging a mask corner handle makes the handle jump back to the frame edge on next touch; widget scales but frame sometimes does not move. Old saved widgets are fine.
+3. Mask frame icons reuse the same icon for different actions; wants photo-editor-style categories + sub-buttons (e.g. Zoom → + / − / Reset; Scale → two modes / Reset) plus an aid icon that shows a legend of every button.
+4. Last card in widget list has a different size.
+5. "Mask controls" instructions sit between options in Display & Power; move to bottom.
+
+### Root causes found in source
+- **Crop/parity**: `MaskActivity` lays out host at provider native `minWidth/minHeight` and scales by `frame/base`; `WidgetPreview` laid out at `widget.widthDp` and applied `fit/cropW` non-uniformly; crop editor used `baseW` with non-uniform `1/cropW`, `1/cropH`. Three different coordinate bases + non-uniform stretch → crop rectangle did not match applied result ("compacted" content). Also `maskZoom` was ignored in previews/crop editor.
+- **Stale/blank previews for new widgets**: `WidgetHostManager.createHostView()` called `host.createView()` per composable, replacing `AppWidgetHost.mViews[appWidgetId]` each time; only the last-created view received RemoteViews updates, so card/dialog previews went stale/blank. Fix: one cached host view per `appWidgetId` inside `WidgetHostManager`, shared by mask and all previews.
+- **Corner-handle jump / frame lag**: `MaskWidgetItem` corner drag captured `widget.widthDp` (unzoomed) while frame rendered at `widthDp * maskZoom`, and committed async DataStore writes on every drag frame without local drag state → frame jumped / handle returned to edge on next touch.
+- **Last card bigger**: `SetupScreen` `val selected = widgets.firstOrNull { ... } ?: widgets.lastOrNull()` forced the last card into selected (180dp preview) state.
+- **Debug log `widgets=0`**: `LaunchedEffect(Unit)` logged `p` captured at initial null prefs emission. Fix: log once when prefs emit.
+
+### Implemented (2026-12-24, v26 / 1.15.0-crop-tools)
+- User idea adopted ("make it solid first"): instead of fighting third-party widget relayout, the host view is now **solid/fixed** — one cached `AppWidgetHostView` per `appWidgetId` at provider native `minWidth/minHeight`, shared by mask, card preview, live preview and crop editor. Crop/scale/zoom are applied only as a uniform visual transform on that fixed base. No `updateSize` calls during preview rendering.
+- New `widget/WidgetRenderMath.kt`: single `computeWidgetTransform()` (uniform contain crop, no stretching/compacting) + `displayFrameSize()` including `maskZoom`, shared by mask / live preview / crop editor. Crop rectangle in the editor now marks the exact region shown in Widget Control and the mask.
+- New `widget/WidgetHostSurface.kt`: Compose container that attaches the shared host view and reattaches it to the remaining visible surface when a dialog closes (prevents blank card previews).
+- `widget/WidgetHostManager.kt`: `getHostView()`, `nativeSize()`, container registry; `deleteId()` clears cache.
+- `MaskActivity.kt`: local `dragFrame` state so frame/content/handles track the finger during drags (no DataStore race), zoom-safe corner resize (`widthDp*maskZoom` geometry + convert back on commit), categorized photo-editor tool palette (Zoom: −/+/Reset; Scale: Frame/Content/Reset; Reload; Info; red X) + full icon legend panel, `widgets=N` debug log fixed, canvas height accounts for `maskZoom`.
+- `SetupScreen.kt`: `WidgetPreview` and `WidgetCropStylingDialog` use the exact same solid base + transform; removed implicit `?: widgets.lastOrNull()` auto-selection (last card no longer bigger); "Mask controls guide" moved to bottom of Display & Power; force-reload icon uses distinct `Refresh` icon and shows spinner.
+- `app/build.gradle.kts`: versionCode 26 / `1.15.0-crop-tools`.
+- Answers to user's questions: last card was bigger because `selected` fell back to `widgets.lastOrNull()`; `widgets=0` in log was a `LaunchedEffect(Unit)` capturing initial null prefs; mask-controls instructions were between Display & Power cards and are now at the bottom.
+- Pending: push to GitHub main, green CI, download APK locally, report exact path + SHA256.
