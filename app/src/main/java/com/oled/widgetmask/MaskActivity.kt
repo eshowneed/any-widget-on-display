@@ -824,6 +824,7 @@ private fun BoxScope.MaskSelectionOverlay(
         return floatArrayOf(nx, ny, nw, nh)
     }
 
+    @Composable
     fun cornerHandle(corner: Int, rawX: Float, rawY: Float) {
         val cx = rawX.coerceIn(0f, (viewportWidthDp - handleDp).coerceAtLeast(0f))
         val cy = rawY.coerceIn(0f, (viewportHeightDp - handleDp).coerceAtLeast(0f))
