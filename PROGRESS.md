@@ -560,4 +560,6 @@ User (on device, v27):
   - Corner resize drag start uses displayed frame; drag end passes absolute geometry.
   - `SetupScreen.WidgetPreview` now keys local zoom/pan state on `widget.previewZoom/previewPanX/previewPanY` so per-widget reset-to-defaults actually resets preview zoom/pan.
   - Version bumped to `versionCode = 33` / `1.19.1-mask-drag-fix`.
-- Static checks only: brace/paren balance OK; no local Gradle/SDK. `adb devices -l` empty at last check (device R58R33CWNZB not connected). Pending: push + CI green + local APK + on-device verification before claiming fixed.
+- Pushed commit `f5369a2` to `origin main`; CI `Build Debug APK` run **#197** (`51760352885`) **SUCCESS** incl. `Restore fixed debug keystore` and `Verify APK signing certificate` (run #198 was a duplicate workflow_dispatch on the same commit).
+- **Local APK (for user testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.19.1-mask-drag-fix-v33-run197.apk` (16,587,832 bytes, SHA256 `18A700A33E9682098611AFBE5B6C3D14C8D486C80B9F73104ED9BB9946EEEFD5`). Copy also at `latest-apk\app-debug.apk`. Artifact `oled-widget-mask-debug-apk` id `17838333045`, ZIP digest `sha256:87c637770f874e483cd3eb05ccf06a21e6b3a388e998286fbc6c479bfbaf76c3`.
+- **NOT claimed fixed:** `adb devices -l` returned empty at download time (device R58R33CWNZB not connected), so on-device verification of mask drag/reset behavior is still pending. Do not report this as resolved until verified on device.
