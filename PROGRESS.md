@@ -546,3 +546,18 @@ User (on device, v27):
   - `SetupScreen.kt` visual crop editor: larger editor (`heightIn 220-320dp`), width-first fit so widget is big/centered, editor separated from scrollable sliders so drag gestures not stolen; sliders moved into scroll column below editor.
 - Done in source (still NOT built/pushed): (A) mask dragEnd now keeps local dragFrame until prefs catch up (move + 4-corner resize) to prevent post-release snap/jump; (B) crop editor uses contain-fit in a larger editor (`heightIn 220-320dp`, editor outside scroll so drag not stolen) so whole widget is centered and crop frame can move across full displayed widget; (C) added per-widget card reset button (refresh icon) + confirmation dialog resetting size/pos/crop/bg/text/scale mode/mask zoom/preview zoom+pan to defaults (binding kept); (D) mask zoom reset clears dragFrame and sets maskZoom=1f; scale reset clears dragFrame and sets scaleContent=true; scale-mode toggle also clears dragFrame; (E) bumped to versionCode 32 / `1.19-preview-crop-reset`.
 - Still TODO: commit, push to `main`, wait for CI green, download APK artifact to `latest-apk/`, report exact local APK path. No local Gradle/Android SDK; compile not verified locally.
+- CI run #195 (`d7ed29c`, 51748378710) FAILED: missing `Icons.Filled.Refresh` import in `SetupScreen.kt` (compile error). Fixed import locally; pushed follow-up `ec010d2`.
+- CI run **#196** (51749672069, `ec010d2`) **SUCCESS**. Artifact `oled-widget-mask-debug-apk` id 17834840258, digest `sha256:1b1f299c3530ecc8c9bd98a38b375afd4936bf92ee59255f9719e876acb08745`.
+- Local APK (for user testing): `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.19-preview-crop-reset-v32-run196.apk` (16,587,836 bytes, SHA256 `791456B00AB9FCBEFA8FD237D300B50901B06E9CB3C416088BB50F8C3BD17D2D`). Copy also at `latest-apk\app-debug.apk`.
+- Pending: on-device verification (preview centered/big, crop editor full-widget+movable frame, mask Frame-vs-Content behavior, no post-release jump, reset buttons/reset-all). No local Gradle/SDK; no adb device verification in this session.
+
+## In progress (2026-12-25) - v33 / 1.19.1-mask-drag-fix (mask jump + resets)
+- User instruction: fix the last issue previously claimed fixed but not verified/fixed. Scope kept to the concrete mask drag/reset bug (issue #3) - no guessing on previews/crop editor without device verification.
+- Root cause found in `MaskActivity.kt`: drag commits used deltas against persisted `widget.offsetXDp/offsetYDp` while `dragFrames` held a separate displayed frame; any clamping, rounding, or stale `dragFrames` entry made release jump back to a different position, and zoom/scale resets removed `dragFrames` while fighting that stale state.
+- Surgical fix (local, NOT yet CI/device verified):
+  - `MaskWidgetActions.onMove` now takes absolute target position; `onMove`/`onResize` commit rounded/clamped values and mirror the exact displayed frame into `dragFrames`, with a 600ms cleanup safety net.
+  - Move drag start uses currently displayed frame (activeFrame incl. nudge) instead of stale persisted props; drag end commits absolute displayed position.
+  - Corner resize drag start uses displayed frame; drag end passes absolute geometry.
+  - `SetupScreen.WidgetPreview` now keys local zoom/pan state on `widget.previewZoom/previewPanX/previewPanY` so per-widget reset-to-defaults actually resets preview zoom/pan.
+  - Version bumped to `versionCode = 33` / `1.19.1-mask-drag-fix`.
+- Static checks only: brace/paren balance OK; no local Gradle/SDK. `adb devices -l` empty at last check (device R58R33CWNZB not connected). Pending: push + CI green + local APK + on-device verification before claiming fixed.

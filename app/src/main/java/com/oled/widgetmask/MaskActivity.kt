@@ -286,26 +286,38 @@ private fun MaskScreen(
     }
 
     fun actionsFor(widget: MaskWidget): MaskWidgetActions = MaskWidgetActions(
-        onMove = { dx, dy ->
+        onMove = { nx, ny ->
+            // Commit absolute target position, not a delta: a stale dragFrame or in-flight
+            // prefs write could otherwise double-apply the move and snap the frame back.
+            val px = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+            val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+            val committed = floatArrayOf(px, py, widget.displayFrameSize().first, widget.displayFrameSize().second)
+            dragFrames[widget.id] = committed
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) {
-                    it.copy(offsetXDp = (it.offsetXDp + dx).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
-                        offsetYDp = (it.offsetYDp + dy).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP))
+                    it.copy(offsetXDp = px, offsetYDp = py)
                 }
+                // Safety net: never leave a stale drag frame if prefs were clamped/rounded.
+                delay(600)
+                if (dragFrames[widget.id]?.contentEquals(committed) == true) dragFrames.remove(widget.id)
             }
         },
         onResize = { nx, ny, nw, nh, zoomAtStart ->
+            val z = zoomAtStart.coerceIn(0.5f, 3f)
+            val px = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+            val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+            // Convert displayed frame back to settings size (rounded), then mirror the exact
+            // displayed frame that prefs will produce so release never snaps.
+            val sw = (nw / z).coerceIn(120f, 1200f).roundToInt().toFloat()
+            val sh = (nh / z).coerceIn(80f, 1200f).roundToInt().toFloat()
+            val committed = floatArrayOf(px, py, sw * z, sh * z)
+            dragFrames[widget.id] = committed
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) {
-                    it.copy(
-                        // nw/nh are displayed-frame dp at zoomAtStart; convert back to
-                        // settings size so maskZoom stays in sync and never jumps.
-                        widthDp = (nw / zoomAtStart).coerceIn(120f, 1200f).roundToInt(),
-                        heightDp = (nh / zoomAtStart).coerceIn(80f, 1200f).roundToInt(),
-                        offsetXDp = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
-                        offsetYDp = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
-                    )
+                    it.copy(widthDp = sw.roundToInt(), heightDp = sh.roundToInt(), offsetXDp = px, offsetYDp = py)
                 }
+                delay(600)
+                if (dragFrames[widget.id]?.contentEquals(committed) == true) dragFrames.remove(widget.id)
             }
         },
         onRemove = { pendingRemoveId = widget.id },
@@ -529,7 +541,7 @@ private fun MaskScreen(
 }
 
 private data class MaskWidgetActions(
-    val onMove: (dxDp: Float, dyDp: Float) -> Unit,
+    val onMove: (nxDp: Float, nyDp: Float) -> Unit,
     val onResize: (xDp: Float, yDp: Float, widthDp: Float, heightDp: Float, zoomAtStart: Float) -> Unit,
     val onRemove: () -> Unit,
     val onRefresh: () -> Unit,
@@ -745,8 +757,11 @@ private fun BoxScope.MaskWidgetItem(
                             var accDy = 0f
                             detectDragGestures(
                                 onDragStart = {
-                                    start = floatArrayOf(widget.offsetXDp, widget.offsetYDp, frameWidthDp, frameHeightDp)
+                                    // Baseline = currently displayed frame (includes any in-flight
+                                    // dragFrame and global burn-in nudge), not stale persisted props.
+                                    start = floatArrayOf(xDp, yDp, frameWidthDp, frameHeightDp)
                                     accDx = 0f; accDy = 0f
+                                    onDragFrameChange(start)
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
@@ -758,15 +773,21 @@ private fun BoxScope.MaskWidgetItem(
                                 onDragEnd = {
                                     val s = start
                                     if (s != null && (accDx != 0f || accDy != 0f)) {
-                                        // Keep local frame until prefs catch up to prevent snap-back.
-                                        onDragFrameChange(floatArrayOf(s[0] + accDx, s[1] + accDy, s[2], s[3]))
-                                        actions.onMove(accDx, accDy)
+                                        val nx = (s[0] + accDx).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                        val ny = (s[1] + accDy).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                        // Commit the displayed position directly so prefs and
+                                        // dragFrame match exactly (no post-release jump).
+                                        onDragFrameChange(floatArrayOf(nx, ny, s[2], s[3]))
+                                        actions.onMove(nx, ny)
                                     } else {
                                         onDragFrameChange(null)
                                     }
                                     start = null
                                 },
-                                onDragCancel = { onDragFrameChange(null); start = null }
+                                onDragCancel = {
+                                    onDragFrameChange(null)
+                                    start = null
+                                }
                             )
                         }
                 )
@@ -874,9 +895,9 @@ private fun BoxScope.MaskSelectionOverlay(
                     var accDy = 0f
                     detectDragGestures(
                         onDragStart = {
-                            // Capture displayed frame (widthDp * maskZoom), not raw settings size.
+                            // Capture displayed frame (includes in-flight dragFrame) to avoid snap.
                             dragZoom = zoom
-                            start = floatArrayOf(widget.offsetXDp, widget.offsetYDp, fw, fh)
+                            start = floatArrayOf(xVis, yVis + scrollYDp, fw, fh)
                             accDx = 0f; accDy = 0f
                         },
                         onDrag = { change, dragAmount ->

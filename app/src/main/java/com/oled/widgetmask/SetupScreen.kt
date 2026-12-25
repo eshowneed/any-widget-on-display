@@ -1034,9 +1034,11 @@ private fun WidgetPreview(
     val hostView = remember(widget.appWidgetId, info) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
     }
-    var userZoom by remember(widget.id) { mutableStateOf(1f) }
-    var panX by remember(widget.id) { mutableStateOf(0f) }
-    var panY by remember(widget.id) { mutableStateOf(0f) }
+    // Key on persisted preview transform too, so "Reset widget to defaults" actually resets
+    // the local interactive preview state (otherwise remember(widget.id) keeps stale zoom/pan).
+    var userZoom by remember(widget.id, widget.previewZoom) { mutableStateOf(widget.previewZoom.coerceIn(0.5f, 4f)) }
+    var panX by remember(widget.id, widget.previewPanX) { mutableStateOf(widget.previewPanX) }
+    var panY by remember(widget.id, widget.previewPanY) { mutableStateOf(widget.previewPanY) }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     BoxWithConstraints(modifier = modifier.clipToBounds().background(Color.Black)) {
