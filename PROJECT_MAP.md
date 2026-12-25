@@ -62,5 +62,5 @@ Support multiple mask widgets (unlimited) with independent position/size, manage
 ## Orphans & Pending
 - `v35` (`1.21-stability-fixes`, `minSdk = 24`, `targetSdk = 34`, `compileSdk = 34`): shared `OledWidgetMaskApp.hostManager` with ref-counted listening, `MaskOverlayService` Compose `ViewTree*` owners + transform/style parity + API 34 FGS type, `MaskPrefs` clamp parity (`80..1200`/`60..1200`) + non-destructive `normalizeLayout`, `MaskActivity` recomposition-safe `cornerHandle` drag + single-rebind `reloadWidgets`, async `DebugLog` writer, `allowBackup="false"`.
 - Note: `LockAccessibilityService.kt` / `res/xml/accessibility_lock.xml` remain unused and undeclared in manifest (Play Protect).
-- Pending: CI build verification for v35 + local APK download; on-device verification of v35 (mask drag/resize past 800dp, corner handles mid-nudge/refresh, auto-sync, overlay mode launch + parity, update-over-existing-install).
+- Pending: on-device verification of v35 (CI run #201 / `51865905758` green, APK `latest-apk/any-widget-on-display-1.21-stability-fixes-v35-run201.apk`): mask drag/resize past 800dp, corner handles mid-nudge/refresh, auto-sync, overlay mode launch + parity, update-over-existing-install.
 

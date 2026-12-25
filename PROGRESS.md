@@ -1,6 +1,12 @@
 # PROGRESS
 
-## v35 Stability Fixes (2026-12-25) — IN PROGRESS
+## v35 Stability Fixes (2026-12-25) — CI GREEN (LATEST)
+- **Latest green APK (local, ready to test):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.21-stability-fixes-v35-run201.apk`
+  - SHA256: `F0765AEA9F1C2254AA07540ABDB02D4C7104FE9EA33B864B91C83E09EAAEEEF6`
+  - Size: `16620600` bytes
+  - Version: `versionCode 35` / `1.21-stability-fixes`
+  - CI: GitHub Actions `Build Debug APK` run **#201** (`51865905758`) SUCCESS, commit `e7d29456cd931f866990d679dd37b54af8b00568`, APK artifact `17879966472`
+  - URL: https://github.com/eshowneed/any-widget-on-display/actions/runs/51865905758
 - Addressed code-review findings:
   - `OledWidgetMaskApp.kt` + `WidgetHostManager.kt` + `MainActivity.kt` + `MaskActivity.kt` + `MaskOverlayService.kt`: single shared `WidgetHostManager` with ref-counted `startListening()`/`stopListening()` so `MainActivity.onStop()` never kills `MaskActivity`'s listener. Added `reloadWidgets(ids)` so `autoSyncEveryMinute` rebinds once per tick instead of once per widget.
   - `MaskOverlayService.kt`: extended `LifecycleService` + `SavedStateRegistryOwner` + `ViewModelStoreOwner` and attached `ViewTree*` owners so Compose no longer crashes on launch; switched to `ServiceCompat.startForeground` with `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` on API 34+; unified rendering via `WidgetHostSurface` + `computeWidgetTransform` + `displayFrameSize` + full styling + `overlayText`.
@@ -9,7 +15,7 @@
   - `DebugLog.kt`: moved file append/trim off caller/UI thread to a single daemon executor, trimming every 50 writes.
   - `AndroidManifest.xml`: set `android:allowBackup="false"` so device-local `appWidgetId`s are not restored onto a new install/device.
   - `app/build.gradle.kts`: bumped `versionCode` 34 → 35, `versionName` `1.20-mask-editor-panel` → `1.21-stability-fixes`.
-- Pending: push to GitHub, verify CI green, download APK to `latest-apk/`, report local path + SHA256.
+- Pending: on-device verification of v35 (drag/resize past 800dp, corner handles mid-nudge/refresh, auto-sync, overlay mode launch + parity, update-over-existing-install).
 
 ## Investigation (2026-12-22) — fingerprint-friendly lock without Play Protect
 - User asked why v18 lock-on-exit asks for PIN/password instead of fingerprint, and whether power-button-style locking is possible without triggering Play Protect.
