@@ -269,7 +269,21 @@ private fun MaskScreen(
         if (refreshingWidgetId == id) refreshingWidgetId = null
     }
     // Local drag geometry shared by the widget frame and the viewport-clamped handles.
+    // Kept until prefs catch up after commit to avoid snap-back/jump on release.
     val dragFrames = remember { mutableStateMapOf<Long, FloatArray>() }
+    // Clear a pending drag frame once prefs have caught up (prevents jump-back on release).
+    LaunchedEffect(widgets, dragFrames.size) {
+        val toClear = dragFrames.keys.filter { id ->
+            val w = widgets.firstOrNull { it.id == id } ?: return@filter true
+            val f = dragFrames[id] ?: return@filter true
+            val (fw, fh) = w.displayFrameSize()
+            kotlin.math.abs(w.offsetXDp - f[0]) < 1.5f &&
+                kotlin.math.abs(w.offsetYDp - f[1]) < 1.5f &&
+                kotlin.math.abs(fw - f[2]) < 1.5f &&
+                kotlin.math.abs(fh - f[3]) < 1.5f
+        }
+        toClear.forEach { dragFrames.remove(it) }
+    }
 
     fun actionsFor(widget: MaskWidget): MaskWidgetActions = MaskWidgetActions(
         onMove = { dx, dy ->
@@ -301,11 +315,13 @@ private fun MaskScreen(
             refreshNonces[widget.id] = (refreshNonces[widget.id] ?: 0) + 1
         },
         onToggleScaleContent = {
+            dragFrames.remove(widget.id)
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) { it.copy(scaleContent = !it.scaleContent) }
             }
         },
         onZoomChange = { factor ->
+            dragFrames.remove(widget.id)
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) {
                     it.copy(maskZoom = (it.maskZoom * factor).coerceIn(0.5f, 3f))
@@ -313,11 +329,13 @@ private fun MaskScreen(
             }
         },
         onZoomReset = {
+            dragFrames.remove(widget.id)
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) { it.copy(maskZoom = 1f) }
             }
         },
         onResetScaleMode = {
+            dragFrames.remove(widget.id)
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) { it.copy(scaleContent = true) }
             }
@@ -738,8 +756,14 @@ private fun BoxScope.MaskWidgetItem(
                                     onDragFrameChange(floatArrayOf(s[0] + accDx, s[1] + accDy, s[2], s[3]))
                                 },
                                 onDragEnd = {
-                                    if (accDx != 0f || accDy != 0f) actions.onMove(accDx, accDy)
-                                    onDragFrameChange(null)
+                                    val s = start
+                                    if (s != null && (accDx != 0f || accDy != 0f)) {
+                                        // Keep local frame until prefs catch up to prevent snap-back.
+                                        onDragFrameChange(floatArrayOf(s[0] + accDx, s[1] + accDy, s[2], s[3]))
+                                        actions.onMove(accDx, accDy)
+                                    } else {
+                                        onDragFrameChange(null)
+                                    }
                                     start = null
                                 },
                                 onDragCancel = { onDragFrameChange(null); start = null }
@@ -864,9 +888,12 @@ private fun BoxScope.MaskSelectionOverlay(
                         onDragEnd = {
                             val g = cornerGeometry(corner, accDx, accDy)
                             if (accDx != 0f || accDy != 0f) {
+                                // Keep local frame until prefs catch up to prevent snap-back.
+                                onDragFrameChange(g)
                                 actions.onResize(g[0], g[1], g[2], g[3], dragZoom)
+                            } else {
+                                onDragFrameChange(null)
                             }
-                            onDragFrameChange(null)
                             start = null
                         },
                         onDragCancel = { onDragFrameChange(null); start = null }

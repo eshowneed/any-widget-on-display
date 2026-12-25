@@ -1,4 +1,4 @@
-﻿package com.oled.widgetmask
+package com.oled.widgetmask
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
@@ -130,6 +131,7 @@ fun SetupScreen(
     var showCropDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var pendingRemoveId by remember { mutableStateOf<Long?>(null) }
+    var pendingResetId by remember { mutableStateOf<Long?>(null) }
     var providers by remember { mutableStateOf<List<AppWidgetProviderInfo>>(emptyList()) }
     var selectedWidgetId by remember { mutableStateOf<Long?>(null) }
     var mainTab by rememberSaveable { mutableStateOf(0) }
@@ -283,6 +285,7 @@ fun SetupScreen(
     // (taller preview + highlighted border) even when the user selected nothing.
     val selected = widgets.firstOrNull { it.id == selectedWidgetId }
     val pendingRemove = widgets.firstOrNull { it.id == pendingRemoveId }
+    val pendingReset = widgets.firstOrNull { it.id == pendingResetId }
 
     val listState = rememberLazyListState()
     var restoredSetupScroll by remember { mutableStateOf(false) }
@@ -389,6 +392,51 @@ fun SetupScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingRemoveId = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (pendingReset != null) {
+        val label = hostManager.getInfo(pendingReset.appWidgetId)?.let { providerLabel(context, it) }
+            ?: "Widget #${pendingReset.appWidgetId}"
+        AlertDialog(
+            onDismissRequest = { pendingResetId = null },
+            title = { Text("Reset widget to defaults?") },
+            text = {
+                Text(
+                    "Reset \"" + label + "\" to default settings? This resets size, position, crop, background/text style, " +
+                        "scale mode, mask zoom, and preview zoom/pan. The widget binding is kept. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = pendingReset
+                    pendingResetId = null
+                    scope.launch {
+                        MaskPrefsRepo.updateWidget(context, target.id) { w ->
+                            w.copy(
+                                widthDp = 240,
+                                heightDp = 120,
+                                offsetXDp = 0f,
+                                offsetYDp = 0f,
+                                cropX = 0f,
+                                cropY = 0f,
+                                cropWidth = 1f,
+                                cropHeight = 1f,
+                                backgroundMode = 0,
+                                forceWhiteText = false,
+                                scaleContent = true,
+                                previewZoom = 1f,
+                                previewPanX = 0f,
+                                previewPanY = 0f,
+                                maskZoom = 1f
+                            )
+                        }
+                    }
+                }) { Text("Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingResetId = null }) { Text("Cancel") }
             }
         )
     }
@@ -518,7 +566,7 @@ fun SetupScreen(
                     if (showTopInfo) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Build ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Pure-black OLED mask. Scroll position remembered.",
+                            text = "Build ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) � Pure-black OLED mask. Scroll position remembered.",
                             style = MaterialTheme.typography.labelSmall,
                             color = OledPalette.TextDim
                         )
@@ -632,6 +680,10 @@ fun SetupScreen(
                         onOpenSettings = {
                             selectedWidgetId = item.id
                             showSettingsDialog = true
+                        },
+                        onResetAll = {
+                            selectedWidgetId = item.id
+                            pendingResetId = item.id
                         },
                         onRemove = { pendingRemoveId = item.id }
                     )
@@ -823,7 +875,7 @@ fun SetupScreen(
                         if (showMaskHelp) {
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "View: scroll; long-press a widget to edit. Edit: drag inside frame to move; drag any of the 4 corner squares to resize. Tool panel above/below the selected frame: Zoom (+ / − / Reset), Scale (Frame only / Scale content / Reset), Reload, Info (tap for a full icon guide), and red X to remove. Double-tap empty space to exit.",
+                                text = "View: scroll; long-press a widget to edit. Edit: drag inside frame to move; drag any of the 4 corner squares to resize. Tool panel above/below the selected frame: Zoom (+ / - / Reset), Scale (Frame only / Scale content / Reset), Reload, Info (tap for a full icon guide), and red X to remove. Double-tap empty space to exit.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = OledPalette.TextDim
                             )
@@ -847,6 +899,7 @@ private fun WidgetRow(
     onSelect: () -> Unit,
     onToggleVisible: () -> Unit,
     onOpenSettings: () -> Unit,
+    onResetAll: () -> Unit,
     onRemove: () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -908,11 +961,11 @@ private fun WidgetRow(
                         text = if (widget.visible) "VISIBLE" else "HIDDEN",
                         color = if (widget.visible) OledPalette.Green else OledPalette.TextDim
                     )
-                    StatusChip("${widget.widthDp}×${widget.heightDp}dp", OledPalette.Violet)
+                    StatusChip("${widget.widthDp}�${widget.heightDp}dp", OledPalette.Violet)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Position  X ${widget.offsetXDp.roundToInt()} · Y ${widget.offsetYDp.roundToInt()}",
+                    text = "Position  X ${widget.offsetXDp.roundToInt()} � Y ${widget.offsetYDp.roundToInt()}",
                     style = MaterialTheme.typography.labelSmall,
                     color = OledPalette.TextDim,
                     maxLines = 1,
@@ -920,9 +973,9 @@ private fun WidgetRow(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Crop ${(widget.cropWidth * 100).roundToInt()}×${(widget.cropHeight * 100).roundToInt()}%" +
-                        "  ·  ${backgroundModeLabel(widget.backgroundMode)}" +
-                        "  ·  ${if (widget.scaleContent) "scaled" else "frame-only"}",
+                    text = "Crop ${(widget.cropWidth * 100).roundToInt()}�${(widget.cropHeight * 100).roundToInt()}%" +
+                        "  �  ${backgroundModeLabel(widget.backgroundMode)}" +
+                        "  �  ${if (widget.scaleContent) "scaled" else "frame-only"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = OledPalette.TextDim,
                     maxLines = 1,
@@ -944,6 +997,13 @@ private fun WidgetRow(
                         Icons.Filled.Settings,
                         contentDescription = "Widget settings",
                         tint = OledPalette.Cyan
+                    )
+                }
+                IconButton(onClick = onResetAll) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = "Reset widget to defaults",
+                        tint = OledPalette.Violet
                     )
                 }
                 IconButton(onClick = onRemove) {
@@ -1000,8 +1060,9 @@ private fun WidgetPreview(
             val effCropY = if (useCrop) cropY else 0f
             val effCropW = if (useCrop) cropW else 1f
             val effCropH = if (useCrop) cropH else 1f
-            // Fit the visible (cropped) content uniformly and centered into the preview
-            // box so previews are always large, centered and consistent with the mask.
+            // Default preview: show the whole widget (or selected crop) centered and as large
+            // as the preview box allows, so it's readable and consistent. (No Frame-only
+            // native-size cap here; the mask handles Frame/Content semantics.)
             val t = computeWidgetTransform(
                 baseW = baseW.toFloat(),
                 baseH = baseH.toFloat(),
@@ -1009,7 +1070,7 @@ private fun WidgetPreview(
                 frameH = boxH,
                 scaleContent = true,
                 cropX = effCropX, cropY = effCropY, cropW = effCropW, cropH = effCropH,
-                nativeSizeOnly = !widget.scaleContent
+                nativeSizeOnly = false
             )
 
             val maxPanX = (boxW * (userZoom - 1f)).coerceAtLeast(0f) / 2f * pxPerDp
@@ -1099,7 +1160,7 @@ private fun WidgetPreview(
                     }
                     if (showHelp) {
                         Text(
-                            text = "Pinch to zoom in/out · drag to move · double-tap to reset",
+                            text = "Pinch to zoom in/out � drag to move � double-tap to reset",
                             style = MaterialTheme.typography.labelSmall,
                             color = OledPalette.TextDim,
                             modifier = Modifier
@@ -1252,7 +1313,7 @@ private fun WidgetPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (activeApp == null) "Choose an app" else "Widgets · $activeApp") },
+        title = { Text(if (activeApp == null) "Choose an app" else "Widgets � $activeApp") },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
@@ -1268,7 +1329,7 @@ private fun WidgetPickerDialog(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (activeApp != null) {
-                        OutlinedButton(onClick = { selectedApp = null }) { Text("← Apps") }
+                        OutlinedButton(onClick = { selectedApp = null }) { Text("? Apps") }
                     }
                     OutlinedButton(onClick = onRefresh) { Text("Refresh") }
                 }
@@ -1467,8 +1528,8 @@ private fun WidgetProviderRow(
             Text(
                 text = "${info.minWidth}dp x ${info.minHeight}dp" + when {
                     previewBitmap != null -> ""
-                    previewLayoutId != 0 -> " · layout preview"
-                    else -> " · no provider preview"
+                    previewLayoutId != 0 -> " � layout preview"
+                    else -> " � no provider preview"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = OledPalette.TextDim
@@ -1657,22 +1718,22 @@ private fun WidgetSettingsDialog(
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Spacer(Modifier.weight(1f))
-                            OutlinedButton(onClick = { offsetY -= 10f }, modifier = Modifier.weight(1f)) { Text("↑") }
+                            OutlinedButton(onClick = { offsetY -= 10f }, modifier = Modifier.weight(1f)) { Text("?") }
                             Spacer(Modifier.weight(1f))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { offsetX -= 10f }, modifier = Modifier.weight(1f)) { Text("←") }
+                            OutlinedButton(onClick = { offsetX -= 10f }, modifier = Modifier.weight(1f)) { Text("?") }
                             OutlinedButton(onClick = { offsetX = 0f; offsetY = 0f }, modifier = Modifier.weight(1f)) { Text("Reset") }
-                            OutlinedButton(onClick = { offsetX += 10f }, modifier = Modifier.weight(1f)) { Text("→") }
+                            OutlinedButton(onClick = { offsetX += 10f }, modifier = Modifier.weight(1f)) { Text("?") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Spacer(Modifier.weight(1f))
-                            OutlinedButton(onClick = { offsetY += 10f }, modifier = Modifier.weight(1f)) { Text("↓") }
+                            OutlinedButton(onClick = { offsetY += 10f }, modifier = Modifier.weight(1f)) { Text("?") }
                             Spacer(Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "X ${offsetX.roundToInt()} dp · Y ${offsetY.roundToInt()} dp",
+                            "X ${offsetX.roundToInt()} dp � Y ${offsetY.roundToInt()} dp",
                             style = MaterialTheme.typography.labelSmall,
                             color = OledPalette.Cyan
                         )
@@ -1688,7 +1749,7 @@ private fun WidgetSettingsDialog(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Visible: ${(cropW * 100).roundToInt()}% × ${(cropH * 100).roundToInt()}% " +
+                            "Visible: ${(cropW * 100).roundToInt()}% � ${(cropH * 100).roundToInt()}% " +
                                 "from ${(cropX * 100).roundToInt()}%, ${(cropY * 100).roundToInt()}%.",
                             style = MaterialTheme.typography.bodySmall,
                             color = OledPalette.TextDim
@@ -1767,6 +1828,7 @@ private fun WidgetSettingsDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = {
+                    // Reset form fields to defaults (user still taps Apply to persist).
                     widthDp = 240f
                     heightDp = 120f
                     offsetX = 0f
@@ -1778,7 +1840,7 @@ private fun WidgetSettingsDialog(
                     bgMode = 0
                     whiteText = false
                     scaleContent = true
-                }) { Text("Default") }
+                }) { Text("Reset form") }
                 TextButton(onClick = {
                     onApply(
                         widthDp.roundToInt().coerceIn(120, 720),
@@ -1821,7 +1883,6 @@ private fun WidgetCropStylingDialog(
 
     // The whole widget fills the editor area uniformly, centered, so the crop
     // rectangle can be moved and resized across the entire widget display.
-    val editorHeight = 220.dp
     val (baseW, baseH) = hostManager.nativeSize(info)
     val hostView = remember(widget.appWidgetId, info) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
@@ -1833,44 +1894,48 @@ private fun WidgetCropStylingDialog(
             Column {
                 Text("VISUAL CROP EDITOR", color = OledPalette.Cyan, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "4 corner handles · drag a corner or the frame",
+                    text = "4 corner handles - drag a corner or the frame",
                     style = MaterialTheme.typography.labelSmall,
                     color = OledPalette.TextDim
                 )
             }
         },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 SectionLabel("CROP FRAME", OledPalette.Green)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    "Cyan squares on all four corners select the exact region to show; drag inside to move. " +
-                        "The selected region is fitted uniformly (true aspect ratio, no stretching or compacting) in the mask and live preview.",
+                    "Drag inside the cyan frame to move it. Drag a corner square to resize. " +
+                        "The whole widget is shown centered; the frame can move across the full widget.",
                     style = MaterialTheme.typography.bodySmall,
                     color = OledPalette.TextDim
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
+                // Editor is outside the scrollable settings below so drag gestures are not stolen.
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(editorHeight)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.Black)
                         .border(1.dp, OledPalette.Border, RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center
                 ) {
+                    val availW = (maxWidth.value - 8f).coerceAtLeast(80f)
+                    // Fit whole widget to width (big/readable), cap height so dialog stays usable.
+                    val fitW = availW / baseW.toFloat().coerceAtLeast(1f)
+                    val fitH = 320f / baseH.toFloat().coerceAtLeast(1f)
+                    val fit = minOf(fitW, fitH).coerceAtLeast(0.05f)
+                    val displayWdp = (baseW * fit).dp
+                    val displayHdp = (baseH * fit).dp
+                    // Size the editor to the actual widget display (no dead space).
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((displayHdp.value + 8f).dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        val fit = minOf(
-                            (maxWidth.value - 16f).coerceAtLeast(40f) / baseW.toFloat().coerceAtLeast(1f),
-                            (maxHeight.value - 16f).coerceAtLeast(40f) / baseH.toFloat().coerceAtLeast(1f)
-                        ).coerceAtLeast(0.05f)
-                        val displayWdp = (baseW * fit).dp
-                        val displayHdp = (baseH * fit).dp
                         val displayWpx = with(density) { displayWdp.toPx() }
                         val displayHpx = with(density) { displayHdp.toPx() }
                         val handleHitPx = with(density) { 30.dp.toPx() }
@@ -2028,6 +2093,7 @@ private fun WidgetCropStylingDialog(
                             }
                         }
                     }
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -2037,6 +2103,12 @@ private fun WidgetCropStylingDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = OledPalette.Cyan
                 )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
                 LabeledSlider("Origin X", cropX, "${(cropX * 100).roundToInt()}%", 0f..maxPos) {
                     cropX = it.coerceIn(0f, 1f - cropW)
                 }
@@ -2081,6 +2153,7 @@ private fun WidgetCropStylingDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = OledPalette.TextDim
                 )
+                }
             }
         },
         confirmButton = {
