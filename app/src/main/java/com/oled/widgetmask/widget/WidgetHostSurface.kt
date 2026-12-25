@@ -33,6 +33,8 @@ fun WidgetHostSurface(
         val c = container
         if (c != null) {
             hostManager.registerHostContainer(appWidgetId, c) { reattachHostView(hostView, c) }
+            reattachHostView(hostView, c)
+            onUpdate(hostView)
         }
         onDispose {
             if (c != null) hostManager.unregisterHostContainer(appWidgetId, c)
@@ -48,6 +50,12 @@ fun WidgetHostSurface(
             }
         },
         update = { frame ->
+            // A single AppWidgetHostView can only be attached to one parent.
+            // Prefer the latest surface that is actually being composed (e.g. an open dialog/editor)
+            // so it doesn't stay blank behind a still-registered card preview.
+            if (!hostManager.isActiveHostContainer(appWidgetId, frame)) {
+                hostManager.promoteHostContainer(appWidgetId, frame)
+            }
             reattachHostView(hostView, frame)
             onUpdate(hostView)
         },

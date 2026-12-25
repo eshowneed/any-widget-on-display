@@ -45,6 +45,20 @@ class WidgetHostManager(private val context: Context) {
     }
 
     @Synchronized
+    fun isActiveHostContainer(appWidgetId: Int, container: android.view.ViewGroup): Boolean {
+        val map = hostContainers[appWidgetId] ?: return true
+        val last = map.keys.lastOrNull() ?: return true
+        return last === container
+    }
+
+    @Synchronized
+    fun promoteHostContainer(appWidgetId: Int, container: android.view.ViewGroup) {
+        val map = hostContainers[appWidgetId] ?: return
+        val cb = map.remove(container) ?: return
+        map[container] = cb
+    }
+
+    @Synchronized
     fun unregisterHostContainer(appWidgetId: Int, container: android.view.ViewGroup) {
         val map = hostContainers[appWidgetId] ?: return
         map.remove(container)
@@ -164,9 +178,16 @@ class WidgetHostManager(private val context: Context) {
      * Best-effort OLED styling. `backgroundMode`: 0 original, 1 transparent, 2 black.
      * Some widgets repaint their own background/text later; we re-apply on every
      * RemoteViews update so the chosen style wins whenever the view tree changes.
+     * Optional custom colors override mode/whiteText when non-null.
      */
-    fun applyWidgetStyle(view: AppWidgetHostView, backgroundMode: Int, whiteText: Boolean) {
-        (view as? MaskAppWidgetHostView)?.setStyle(backgroundMode, whiteText)
+    fun applyWidgetStyle(
+        view: AppWidgetHostView,
+        backgroundMode: Int,
+        whiteText: Boolean,
+        backgroundColorArgb: Int? = null,
+        textColorArgb: Int? = null
+    ) {
+        (view as? MaskAppWidgetHostView)?.setStyle(backgroundMode, whiteText, backgroundColorArgb, textColorArgb)
     }
 
     private fun dpToPx(dp: Int): Int {
@@ -207,15 +228,21 @@ private class MaskAppWidgetHost(context: Context) : AppWidgetHost(context, MASK_
 private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
     private var styleBackgroundMode = 0
     private var styleWhiteText = false
+    private var styleBackgroundColorArgb: Int? = null
+    private var styleTextColorArgb: Int? = null
     private var styleInitialized = false
     private val originalBackgrounds = WeakHashMap<View, Drawable?>()
     private val originalTextColors = WeakHashMap<TextView, ColorStateList>()
 
-    fun setStyle(backgroundMode: Int, whiteText: Boolean) {
+    fun setStyle(backgroundMode: Int, whiteText: Boolean, backgroundColorArgb: Int? = null, textColorArgb: Int? = null) {
         val mode = backgroundMode.coerceIn(0, 2)
-        if (styleInitialized && styleBackgroundMode == mode && styleWhiteText == whiteText) return
+        if (styleInitialized && styleBackgroundMode == mode && styleWhiteText == whiteText &&
+            styleBackgroundColorArgb == backgroundColorArgb && styleTextColorArgb == textColorArgb
+        ) return
         styleBackgroundMode = mode
         styleWhiteText = whiteText
+        styleBackgroundColorArgb = backgroundColorArgb
+        styleTextColorArgb = textColorArgb
         styleInitialized = true
         runCatching { applyStyle(this) }
     }
@@ -251,23 +278,33 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
     }
 
     private fun applyStyle(view: View) {
-        when (styleBackgroundMode) {
-            1 -> {
-                if (!originalBackgrounds.containsKey(view)) originalBackgrounds[view] = view.background
-                view.background = null
-            }
-            2 -> {
-                if (!originalBackgrounds.containsKey(view)) originalBackgrounds[view] = view.background
-                view.background = ColorDrawable(Color.BLACK)
-            }
-            else -> {
-                if (originalBackgrounds.containsKey(view)) {
-                    view.background = originalBackgrounds.remove(view)
+        val customBg = styleBackgroundColorArgb
+        if (customBg != null) {
+            if (!originalBackgrounds.containsKey(view)) originalBackgrounds[view] = view.background
+            if (customBg == 0) view.background = null else view.background = ColorDrawable(customBg)
+        } else {
+            when (styleBackgroundMode) {
+                1 -> {
+                    if (!originalBackgrounds.containsKey(view)) originalBackgrounds[view] = view.background
+                    view.background = null
+                }
+                2 -> {
+                    if (!originalBackgrounds.containsKey(view)) originalBackgrounds[view] = view.background
+                    view.background = ColorDrawable(Color.BLACK)
+                }
+                else -> {
+                    if (originalBackgrounds.containsKey(view)) {
+                        view.background = originalBackgrounds.remove(view)
+                    }
                 }
             }
         }
         if (view is TextView) {
-            if (styleWhiteText) {
+            val customText = styleTextColorArgb
+            if (customText != null) {
+                if (!originalTextColors.containsKey(view)) originalTextColors[view] = view.textColors
+                view.setTextColor(customText)
+            } else if (styleWhiteText) {
                 if (!originalTextColors.containsKey(view)) originalTextColors[view] = view.textColors
                 view.setTextColor(Color.WHITE)
             } else if (originalTextColors.containsKey(view)) {

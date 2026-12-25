@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -82,6 +83,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.oled.widgetmask.ui.theme.OledWidgetMaskTheme
 import com.oled.widgetmask.ui.PixelSkipOverlay
 import com.oled.widgetmask.widget.MaskPrefsRepo
@@ -285,6 +287,27 @@ private fun MaskScreen(
         toClear.forEach { dragFrames.remove(it) }
     }
 
+    val undoStacks = remember { mutableStateMapOf<Long, MutableList<MaskWidget>>() }
+
+    fun pushUndo(widget: MaskWidget) {
+        val stack = undoStacks.getOrPut(widget.id) { mutableListOf() }
+        stack.add(widget)
+        while (stack.size > 20) stack.removeAt(0)
+    }
+
+    fun applyWidgetEdit(widget: MaskWidget, clearFrame: Boolean = false, transform: (MaskWidget) -> MaskWidget) {
+        pushUndo(widget)
+        if (clearFrame) dragFrames.remove(widget.id)
+        scope.launch { MaskPrefsRepo.updateWidget(context, widget.id, transform) }
+    }
+
+    fun undoWidget(widget: MaskWidget) {
+        val stack = undoStacks[widget.id] ?: return
+        val prev = if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else return
+        dragFrames.remove(widget.id)
+        scope.launch { MaskPrefsRepo.updateWidget(context, widget.id) { prev.copy(id = widget.id, appWidgetId = widget.appWidgetId) } }
+    }
+
     fun actionsFor(widget: MaskWidget): MaskWidgetActions = MaskWidgetActions(
         onMove = { nx, ny ->
             // Commit absolute target position, not a delta: a stale dragFrame or in-flight
@@ -293,13 +316,13 @@ private fun MaskScreen(
             val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
             val committed = floatArrayOf(px, py, widget.displayFrameSize().first, widget.displayFrameSize().second)
             dragFrames[widget.id] = committed
+            pushUndo(widget)
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) {
                     it.copy(offsetXDp = px, offsetYDp = py)
                 }
-                // Safety net: never leave a stale drag frame if prefs were clamped/rounded.
-                delay(600)
-                if (dragFrames[widget.id]?.contentEquals(committed) == true) dragFrames.remove(widget.id)
+                // Do NOT clear on a timer: if prefs emission is slow, clearing causes a snap-back.
+                // LaunchedEffect(widgets, dragFrames.size) clears when persisted values match.
             }
         },
         onResize = { nx, ny, nw, nh, zoomAtStart ->
@@ -308,16 +331,18 @@ private fun MaskScreen(
             val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
             // Convert displayed frame back to settings size (rounded), then mirror the exact
             // displayed frame that prefs will produce so release never snaps.
-            val sw = (nw / z).coerceIn(120f, 1200f).roundToInt().toFloat()
-            val sh = (nh / z).coerceIn(80f, 1200f).roundToInt().toFloat()
+            val sw = (nw / z).coerceIn(120f, 1200f).roundToInt()
+            val sh = (nh / z).coerceIn(80f, 1200f).roundToInt()
+            // Mirror the exact frame that prefs will produce (rounded dp * zoom) so release
+            // doesn't jump; LaunchedEffect clears when persisted values match.
             val committed = floatArrayOf(px, py, sw * z, sh * z)
             dragFrames[widget.id] = committed
+            pushUndo(widget)
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) {
-                    it.copy(widthDp = sw.roundToInt(), heightDp = sh.roundToInt(), offsetXDp = px, offsetYDp = py)
+                    it.copy(widthDp = sw, heightDp = sh, offsetXDp = px, offsetYDp = py)
                 }
-                delay(600)
-                if (dragFrames[widget.id]?.contentEquals(committed) == true) dragFrames.remove(widget.id)
+                // Do NOT clear on a timer: if prefs emission is slow, clearing causes a snap-back.
             }
         },
         onRemove = { pendingRemoveId = widget.id },
@@ -326,33 +351,14 @@ private fun MaskScreen(
             hostManager.reloadWidget(widget.appWidgetId)
             refreshNonces[widget.id] = (refreshNonces[widget.id] ?: 0) + 1
         },
-        onToggleScaleContent = {
-            dragFrames.remove(widget.id)
-            scope.launch {
-                MaskPrefsRepo.updateWidget(context, widget.id) { it.copy(scaleContent = !it.scaleContent) }
-            }
-        },
-        onZoomChange = { factor ->
-            dragFrames.remove(widget.id)
-            scope.launch {
-                MaskPrefsRepo.updateWidget(context, widget.id) {
-                    it.copy(maskZoom = (it.maskZoom * factor).coerceIn(0.5f, 3f))
-                }
-            }
-        },
-        onZoomReset = {
-            dragFrames.remove(widget.id)
-            scope.launch {
-                MaskPrefsRepo.updateWidget(context, widget.id) { it.copy(maskZoom = 1f) }
-            }
-        },
-        onResetScaleMode = {
-            dragFrames.remove(widget.id)
-            scope.launch {
-                MaskPrefsRepo.updateWidget(context, widget.id) { it.copy(scaleContent = true) }
-            }
-        },
-        onToggleHelp = { showToolHelp = !showToolHelp }
+        onToggleScaleContent = { applyWidgetEdit(widget, clearFrame = true) { it.copy(scaleContent = !it.scaleContent) } },
+        onZoomChange = { factor -> applyWidgetEdit(widget, clearFrame = true) { it.copy(maskZoom = (it.maskZoom * factor).coerceIn(0.5f, 3f)) } },
+        onZoomReset = { applyWidgetEdit(widget, clearFrame = true) { it.copy(maskZoom = 1f) } },
+        onResetScaleMode = { applyWidgetEdit(widget, clearFrame = true) { it.copy(scaleContent = true) } },
+        onToggleHelp = { showToolHelp = !showToolHelp },
+        onUpdate = { transform -> applyWidgetEdit(widget, clearFrame = false, transform = transform) },
+        onUndo = { undoWidget(widget) },
+        canUndo = (undoStacks[widget.id]?.isNotEmpty() == true)
     )
 
     // 1-minute widget data sync while the mask is open. Uses the exact same reload path
@@ -549,7 +555,10 @@ private data class MaskWidgetActions(
     val onZoomChange: (factor: Float) -> Unit,
     val onZoomReset: () -> Unit,
     val onResetScaleMode: () -> Unit,
-    val onToggleHelp: () -> Unit
+    val onToggleHelp: () -> Unit,
+    val onUpdate: ((MaskWidget) -> MaskWidget) -> Unit,
+    val onUndo: () -> Unit,
+    val canUndo: Boolean
 )
 
 /** Displayed frame in dp: raw x/y (without burn-in nudge) plus width/height at zoom. */
@@ -560,9 +569,14 @@ private fun activeFrame(
     nudgeY: Int
 ): FloatArray {
     val (pw, ph) = widget.displayFrameSize()
+    // During an active drag/resize (dragFrame != null) do NOT add burn-in nudge.
+    // Nudge is a periodic idle anti-burn-in shift; baking it into drag coordinates
+    // makes the frame drift away from the finger and can be persisted on commit.
+    val nx = if (dragFrame != null) 0 else nudgeX
+    val ny = if (dragFrame != null) 0 else nudgeY
     return floatArrayOf(
-        (dragFrame?.get(0) ?: widget.offsetXDp) + nudgeX,
-        (dragFrame?.get(1) ?: widget.offsetYDp) + nudgeY,
+        (dragFrame?.get(0) ?: widget.offsetXDp) + nx,
+        (dragFrame?.get(1) ?: widget.offsetYDp) + ny,
         dragFrame?.get(2) ?: pw,
         dragFrame?.get(3) ?: ph
     )
@@ -671,6 +685,21 @@ private fun BoxScope.MaskWidgetItem(
     val yDp = frame[1]
     val frameWidthDp = frame[2]
     val frameHeightDp = frame[3]
+    val cropX = widget.cropX.coerceIn(0f, 1f)
+    val cropY = widget.cropY.coerceIn(0f, 1f)
+    val cropW = widget.cropWidth.coerceIn(0.05f, 1f)
+    val cropH = widget.cropHeight.coerceIn(0.05f, 1f)
+    val transform = computeWidgetTransform(
+        baseW = baseWidth.toFloat(),
+        baseH = baseHeight.toFloat(),
+        frameW = frameWidthDp,
+        frameH = frameHeightDp,
+        scaleContent = widget.scaleContent,
+        cropX = cropX, cropY = cropY, cropW = cropW, cropH = cropH,
+        // Frame-only mode caps at native size x zoom, so zoom grows both
+        // frame and content by the same factor in either scale mode.
+        nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
+    )
 
     if (hostView == null) {
         // Keep missing widgets silent: no text, just an empty black slot.
@@ -684,13 +713,8 @@ private fun BoxScope.MaskWidgetItem(
         return
     }
 
-    val cropX = widget.cropX.coerceIn(0f, 1f)
-    val cropY = widget.cropY.coerceIn(0f, 1f)
-    val cropW = widget.cropWidth.coerceIn(0.05f, 1f)
-    val cropH = widget.cropHeight.coerceIn(0.05f, 1f)
-
-    // Frame, content and handles share exactly the same box, so the frame always follows
-    // the widget when it moves or resizes. No extra padding is applied to the frame.
+    // Frame = the user-controlled window on the mask. The transform maps the selected
+    // crop region (or full widget) into this exact frame, so editor selection == mask/preview.
     Box(
         modifier = Modifier
             .align(Alignment.TopStart)
@@ -706,35 +730,29 @@ private fun BoxScope.MaskWidgetItem(
         WidgetHostSurface(
             hostManager = hostManager,
             hostView = hostView,
-            // Same uniform, exact-crop transform as Widget Control live preview and the
-            // visual crop editor. No stretching or compacting of widget content.
+            // Same uniform transform as Widget Control live preview and the visual crop editor.
             // requiredSize ignores the smaller frame constraints so the host view always
             // lays out at its true native size (no double-shrink of widget content).
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .requiredSize(baseWidth.dp, baseHeight.dp)
                 .graphicsLayer {
-                    val t = computeWidgetTransform(
-                        baseW = baseWidth.toFloat(),
-                        baseH = baseHeight.toFloat(),
-                        frameW = frameWidthDp,
-                        frameH = frameHeightDp,
-                        scaleContent = widget.scaleContent,
-                        cropX = cropX, cropY = cropY, cropW = cropW, cropH = cropH,
-                        // Frame-only mode caps at native size × zoom, so zoom grows both
-                        // frame and content by the same factor in either scale mode.
-                        nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
-                    )
                     transformOrigin = TransformOrigin(0f, 0f)
-                    scaleX = t.scaleX
-                    scaleY = t.scaleY
+                    scaleX = transform.scaleX
+                    scaleY = transform.scaleY
                     // RenderNode matrix = Translate * Scale(about pivot 0,0); translation
                     // is additive in parent coordinates, not multiplied by scale.
-                    translationX = t.translationXDp * pxPerDp
-                    translationY = t.translationYDp * pxPerDp
+                    translationX = transform.translationXDp * pxPerDp
+                    translationY = transform.translationYDp * pxPerDp
                 },
             onUpdate = { view ->
-                hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
+                hostManager.applyWidgetStyle(
+                    view,
+                    widget.backgroundMode,
+                    widget.forceWhiteText,
+                    widget.backgroundColorArgb,
+                    widget.textColorArgb
+                )
                 view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 // Prevent widget PendingIntent clicks from leaving the mask.
                 view.isClickable = false
@@ -746,6 +764,17 @@ private fun BoxScope.MaskWidgetItem(
 
         // Widget touches stay inside the mask. In edit mode they select/move;
         // in view mode a long-press selects and enters edit mode.
+        if (widget.overlayText.isNotBlank()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = widget.overlayText,
+                    color = Color(widget.overlayTextColorArgb),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = widget.overlayTextSizeSp.coerceIn(8, 96).sp),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
         if (editMode) {
             if (selected) {
                 Box(
@@ -757,9 +786,9 @@ private fun BoxScope.MaskWidgetItem(
                             var accDy = 0f
                             detectDragGestures(
                                 onDragStart = {
-                                    // Baseline = currently displayed frame (includes any in-flight
-                                    // dragFrame and global burn-in nudge), not stale persisted props.
-                                    start = floatArrayOf(xDp, yDp, frameWidthDp, frameHeightDp)
+                                    // Baseline must ignore burn-in nudge; nudge is applied at render
+                                    // time and must NOT be baked into persisted offsets (causes drift/jump).
+                                    start = floatArrayOf(dragFrame?.get(0) ?: widget.offsetXDp, dragFrame?.get(1) ?: widget.offsetYDp, frameWidthDp, frameHeightDp)
                                     accDx = 0f; accDy = 0f
                                     onDragFrameChange(start)
                                 },
@@ -895,9 +924,12 @@ private fun BoxScope.MaskSelectionOverlay(
                     var accDy = 0f
                     detectDragGestures(
                         onDragStart = {
-                            // Capture displayed frame (includes in-flight dragFrame) to avoid snap.
+                            // Capture raw frame without burn-in nudge so committed offsets
+                            // don't bake the nudge in (which causes post-release jump/drift).
                             dragZoom = zoom
-                            start = floatArrayOf(xVis, yVis + scrollYDp, fw, fh)
+                            val baseW = dragFrame?.get(2) ?: widget.displayFrameSize().first
+                            val baseH = dragFrame?.get(3) ?: widget.displayFrameSize().second
+                            start = floatArrayOf(dragFrame?.get(0) ?: widget.offsetXDp, dragFrame?.get(1) ?: widget.offsetYDp, baseW, baseH)
                             accDx = 0f; accDy = 0f
                         },
                         onDrag = { change, dragAmount ->
@@ -936,7 +968,9 @@ private fun BoxScope.MaskSelectionOverlay(
     val paletteTop = (if (placeAbove) yVis - panelHeightDp - 6f else yVis + fh + 6f)
         .coerceIn(6f, (viewportHeightDp - panelHeightDp - 6f).coerceAtLeast(6f))
 
-    Box(modifier = Modifier.offset { IntOffset(paletteLeft.dp.roundToPx(), paletteTop.dp.roundToPx()) }) {
+    val paletteMaxW = (viewportWidthDp - 12f).coerceAtLeast(220f)
+    val clampedLeft = paletteLeft.coerceIn(6f, (viewportWidthDp - 220f).coerceAtLeast(6f))
+    Box(modifier = Modifier.offset { IntOffset(clampedLeft.dp.roundToPx(), paletteTop.dp.roundToPx()) }.widthIn(max = paletteMaxW.dp)) {
         MaskToolPalette(
             widget = widget,
             zoom = zoom,
@@ -955,92 +989,135 @@ private fun MaskToolPalette(
     isRefreshing: Boolean,
     actions: MaskWidgetActions
 ) {
-    var openCategory by remember(widget.id) { mutableStateOf(0) } // 0 none, 1 zoom, 2 scale
+    var openCategory by remember(widget.id) { mutableStateOf(0) } // 0 none, 1 zoom, 2 scale, 3 crop, 4 style, 5 text
+    val panelBg = Color(0xEE080C12)
+    val border = Color(0xFF4A90E2)
+
+    @Composable
+    fun SmallBtn(label: String, active: Boolean = false, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+        val b = when { danger -> Color(0xFFE53935); active -> Color(0xFF7CFFB2); else -> border }
+        val bg = when { danger -> Color(0xCC3A1010); active -> Color(0xFF27405C); else -> Color(0xCC101018) }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(bg)
+                .border(1.dp, b, RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) { Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1) }
+    }
+
     val subPanel: (@Composable () -> Unit)? = when (openCategory) {
         1 -> {
             {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xEE080C12))
-                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(10.dp))
-                        .padding(6.dp)
-                ) {
-                    MaskToolButton(Icons.Filled.Remove, "Zoom out widget", label = "Out", onClick = { actions.onZoomChange(1f / 1.1f) })
-                    MaskToolButton(Icons.Filled.Add, "Zoom in widget", label = "In", onClick = { actions.onZoomChange(1.1f) })
-                    MaskToolButton(
-                        Icons.Filled.RestartAlt,
-                        "Reset zoom to settings size",
-                        label = "Reset",
-                        active = kotlin.math.abs(zoom - 1f) < 0.01f,
-                        onClick = actions.onZoomReset
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(6.dp)) {
+                    SmallBtn("Out") { actions.onZoomChange(1f / 1.1f) }
+                    SmallBtn("In") { actions.onZoomChange(1.1f) }
+                    SmallBtn("Reset", active = kotlin.math.abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
+                    Text("${(zoom * 100).roundToInt()}%", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
         2 -> {
             {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xEE080C12))
-                        .border(1.dp, Color(0xFF4A90E2), RoundedCornerShape(10.dp))
-                        .padding(6.dp)
-                ) {
-                    MaskToolButton(
-                        Icons.Filled.CropFree,
-                        "Frame only: keep native text size",
-                        label = "Frame",
-                        active = !widget.scaleContent,
-                        onClick = { if (widget.scaleContent) actions.onToggleScaleContent() }
-                    )
-                    MaskToolButton(
-                        Icons.Filled.PhotoSizeSelectLarge,
-                        "Scale content: text grows with frame",
-                        label = "Content",
-                        active = widget.scaleContent,
-                        onClick = { if (!widget.scaleContent) actions.onToggleScaleContent() }
-                    )
-                    MaskToolButton(
-                        icon = null,
-                        contentDescription = "Reset scale mode to Scale content",
-                        label = "Reset",
-                        active = widget.scaleContent,
-                        onClick = actions.onResetScaleMode
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(6.dp)) {
+                    SmallBtn("Frame", active = !widget.scaleContent) { if (widget.scaleContent) actions.onToggleScaleContent() }
+                    SmallBtn("Content", active = widget.scaleContent) { if (!widget.scaleContent) actions.onToggleScaleContent() }
+                    SmallBtn("Reset", active = widget.scaleContent, onClick = actions.onResetScaleMode)
+                }
+            }
+        }
+        3 -> {
+            {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(8.dp)) {
+                    Text("Crop (exact frame)", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
+                    fun step(v: Float, d: Float) = (v + d).coerceIn(0f, 1f)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("X", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(14.dp))
+                        SmallBtn("-") { actions.onUpdate { it.copy(cropX = (it.cropX - 0.02f).coerceIn(0f, 1f - it.cropWidth)) } }
+                        SmallBtn("+") { actions.onUpdate { it.copy(cropX = (it.cropX + 0.02f).coerceIn(0f, 1f - it.cropWidth)) } }
+                        Text("Y", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        SmallBtn("-") { actions.onUpdate { it.copy(cropY = (it.cropY - 0.02f).coerceIn(0f, 1f - it.cropHeight)) } }
+                        SmallBtn("+") { actions.onUpdate { it.copy(cropY = (it.cropY + 0.02f).coerceIn(0f, 1f - it.cropHeight)) } }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("W", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(14.dp))
+                        SmallBtn("-") { actions.onUpdate { it.copy(cropWidth = (it.cropWidth - 0.02f).coerceIn(0.05f, 1f - it.cropX)) } }
+                        SmallBtn("+") { actions.onUpdate { it.copy(cropWidth = (it.cropWidth + 0.02f).coerceIn(0.05f, 1f - it.cropX)) } }
+                        Text("H", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        SmallBtn("-") { actions.onUpdate { it.copy(cropHeight = (it.cropHeight - 0.02f).coerceIn(0.05f, 1f - it.cropY)) } }
+                        SmallBtn("+") { actions.onUpdate { it.copy(cropHeight = (it.cropHeight + 0.02f).coerceIn(0.05f, 1f - it.cropY)) } }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SmallBtn("Full") { actions.onUpdate { it.copy(cropX = 0f, cropY = 0f, cropWidth = 1f, cropHeight = 1f) } }
+                        Text("x${(widget.cropX*100).roundToInt()} y${(widget.cropY*100).roundToInt()} w${(widget.cropWidth*100).roundToInt()} h${(widget.cropHeight*100).roundToInt()}%", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+        4 -> {
+            {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(8.dp)) {
+                    Text("Background", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SmallBtn("Original", active = widget.backgroundColorArgb == null && widget.backgroundMode == 0) { actions.onUpdate { it.copy(backgroundMode = 0, backgroundColorArgb = null) } }
+                        SmallBtn("Transparent", active = widget.backgroundColorArgb == 0) { actions.onUpdate { it.copy(backgroundColorArgb = 0) } }
+                        SmallBtn("Black", active = widget.backgroundColorArgb == 0xFF000000.toInt()) { actions.onUpdate { it.copy(backgroundColorArgb = 0xFF000000.toInt(), backgroundMode = 2) } }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SmallBtn("White", active = widget.backgroundColorArgb == 0xFFFFFFFF.toInt()) { actions.onUpdate { it.copy(backgroundColorArgb = 0xFFFFFFFF.toInt()) } }
+                        SmallBtn("Dark", active = widget.backgroundColorArgb == 0xFF1A1A1A.toInt()) { actions.onUpdate { it.copy(backgroundColorArgb = 0xFF1A1A1A.toInt()) } }
+                    }
+                    Text("Text color", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SmallBtn("White", active = widget.textColorArgb == 0xFFFFFFFF.toInt()) { actions.onUpdate { it.copy(textColorArgb = 0xFFFFFFFF.toInt(), forceWhiteText = true) } }
+                        SmallBtn("Black", active = widget.textColorArgb == 0xFF000000.toInt()) { actions.onUpdate { it.copy(textColorArgb = 0xFF000000.toInt(), forceWhiteText = false) } }
+                        SmallBtn("Cyan", active = widget.textColorArgb == 0xFF00E5FF.toInt()) { actions.onUpdate { it.copy(textColorArgb = 0xFF00E5FF.toInt(), forceWhiteText = false) } }
+                        SmallBtn("Original", active = widget.textColorArgb == null && !widget.forceWhiteText) { actions.onUpdate { it.copy(textColorArgb = null, forceWhiteText = false) } }
+                    }
+                }
+            }
+        }
+        5 -> {
+            {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(8.dp)) {
+                    Text("Overlay text", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SmallBtn("Add 'Hello'") { actions.onUpdate { it.copy(overlayText = if (it.overlayText.isBlank()) "Hello" else it.overlayText) } }
+                        SmallBtn("Clear", danger = widget.overlayText.isNotBlank()) { actions.onUpdate { it.copy(overlayText = "") } }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SmallBtn("A-") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp - 2).coerceIn(8, 96)) } }
+                        SmallBtn("A+") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp + 2).coerceIn(8, 96)) } }
+                        SmallBtn("White", active = widget.overlayTextColorArgb == 0xFFFFFFFF.toInt()) { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFFFFFFFF.toInt()) } }
+                        SmallBtn("Black", active = widget.overlayTextColorArgb == 0xFF000000.toInt()) { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF000000.toInt()) } }
+                    }
+                    Text(if (widget.overlayText.isBlank()) "(no text)" else "Text: ${widget.overlayText}", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
         }
         else -> null
     }
 
-    Column(
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (placeAbove) subPanel?.invoke()
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            MaskToolButton(
-                Icons.Filled.ZoomIn, "Zoom tools (expand)",
-                active = openCategory == 1,
-                onClick = { openCategory = if (openCategory == 1) 0 else 1 }
-            )
-            MaskToolButton(
-                Icons.Filled.AspectRatio, "Scale tools (expand)",
-                active = openCategory == 2,
-                onClick = { openCategory = if (openCategory == 2) 0 else 2 }
-            )
-            MaskToolButton(
-                Icons.Filled.Refresh, "Force reload widget",
-                active = isRefreshing,
-                enabled = !isRefreshing,
-                loading = isRefreshing,
-                onClick = actions.onRefresh
-            )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            MaskToolButton(Icons.Filled.ZoomIn, "Zoom", active = openCategory == 1, onClick = { openCategory = if (openCategory == 1) 0 else 1 })
+            MaskToolButton(Icons.Filled.AspectRatio, "Scale", active = openCategory == 2, onClick = { openCategory = if (openCategory == 2) 0 else 2 })
+            MaskToolButton(Icons.Filled.CropFree, "Crop", active = openCategory == 3, onClick = { openCategory = if (openCategory == 3) 0 else 3 })
+            MaskToolButton(Icons.Filled.PhotoSizeSelectLarge, "Style", active = openCategory == 4, onClick = { openCategory = if (openCategory == 4) 0 else 4 })
+            SmallBtn("Text", active = openCategory == 5) { openCategory = if (openCategory == 5) 0 else 5 }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            MaskToolButton(Icons.Filled.Refresh, "Force reload widget", active = isRefreshing, enabled = !isRefreshing, loading = isRefreshing, onClick = actions.onRefresh)
+            SmallBtn("Undo", enabled = actions.canUndo, onClick = actions.onUndo)
+            SmallBtn("Reset") { actions.onUpdate { w -> w.copy(cropX=0f,cropY=0f,cropWidth=1f,cropHeight=1f,maskZoom=1f,scaleContent=true,backgroundMode=0,backgroundColorArgb=null,textColorArgb=null,forceWhiteText=false,overlayText="",overlayTextColorArgb=0xFFFFFFFF.toInt(),overlayTextSizeSp=20,previewZoom=1f,previewPanX=0f,previewPanY=0f) } }
             MaskToolButton(Icons.Filled.Info, "Show tools guide", onClick = actions.onToggleHelp)
             MaskToolButton(Icons.Filled.Close, "Remove widget", danger = true, onClick = actions.onRemove)
         }

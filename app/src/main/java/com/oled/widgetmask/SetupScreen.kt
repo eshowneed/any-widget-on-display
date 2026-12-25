@@ -1117,7 +1117,13 @@ private fun WidgetPreview(
                             translationY = tyDp * pxPerDp
                         },
                     onUpdate = { view ->
-                        hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
+                        hostManager.applyWidgetStyle(
+                            view,
+                            widget.backgroundMode,
+                            widget.forceWhiteText,
+                            widget.backgroundColorArgb,
+                            widget.textColorArgb
+                        )
                         view.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
                         view.isClickable = false
                         view.isLongClickable = false

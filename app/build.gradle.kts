@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 33
-        versionName = "1.19.1-mask-drag-fix"
+        versionCode = 34
+        versionName = "1.20-mask-editor-panel"
 
         vectorDrawables {
             useSupportLibrary = true

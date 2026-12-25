@@ -42,7 +42,14 @@ data class MaskWidget(
     val previewPanX: Float = 0f,
     val previewPanY: Float = 0f,
     // Quick zoom on the mask (selected frame). 1.0 = default size set in settings.
-    val maskZoom: Float = 1f
+    val maskZoom: Float = 1f,
+    // Optional custom colors (ARGB). When non-null they override backgroundMode/forceWhiteText.
+    val backgroundColorArgb: Int? = null,
+    val textColorArgb: Int? = null,
+    // Simple user text overlay rendered on top of the widget frame in the mask.
+    val overlayText: String = "",
+    val overlayTextColorArgb: Int = 0xFFFFFFFF.toInt(),
+    val overlayTextSizeSp: Int = 20
 )
 
 data class MaskPrefs(
@@ -275,7 +282,12 @@ object MaskPrefsRepo {
                             previewZoom = o.optDouble("previewZoom", 1.0).toFloat().coerceIn(0.5f, 4f),
                             previewPanX = o.optDouble("previewPanX", 0.0).toFloat(),
                             previewPanY = o.optDouble("previewPanY", 0.0).toFloat(),
-                            maskZoom = o.optDouble("maskZoom", 1.0).toFloat().coerceIn(0.5f, 3f)
+                            maskZoom = o.optDouble("maskZoom", 1.0).toFloat().coerceIn(0.5f, 3f),
+                            backgroundColorArgb = if (o.has("backgroundColorArgb") && !o.isNull("backgroundColorArgb")) o.optLong("backgroundColorArgb").toInt() else null,
+                            textColorArgb = if (o.has("textColorArgb") && !o.isNull("textColorArgb")) o.optLong("textColorArgb").toInt() else null,
+                            overlayText = o.optString("overlayText", ""),
+                            overlayTextColorArgb = o.optLong("overlayTextColorArgb", 0xFFFFFFFF).toInt(),
+                            overlayTextSizeSp = o.optInt("overlayTextSizeSp", 20).coerceIn(8, 96)
                         )
                     )
                 }
@@ -306,6 +318,11 @@ object MaskPrefsRepo {
                     .put("previewPanX", w.previewPanX.toDouble())
                     .put("previewPanY", w.previewPanY.toDouble())
                     .put("maskZoom", w.maskZoom.toDouble())
+                    .put("backgroundColorArgb", w.backgroundColorArgb)
+                    .put("textColorArgb", w.textColorArgb)
+                    .put("overlayText", w.overlayText)
+                    .put("overlayTextColorArgb", w.overlayTextColorArgb.toLong())
+                    .put("overlayTextSizeSp", w.overlayTextSizeSp)
             )
         }
         return arr.toString()
