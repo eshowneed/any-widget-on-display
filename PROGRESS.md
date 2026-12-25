@@ -1,5 +1,16 @@
 # PROGRESS
 
+## v35 Stability Fixes (2026-12-25) — IN PROGRESS
+- Addressed code-review findings:
+  - `OledWidgetMaskApp.kt` + `WidgetHostManager.kt` + `MainActivity.kt` + `MaskActivity.kt` + `MaskOverlayService.kt`: single shared `WidgetHostManager` with ref-counted `startListening()`/`stopListening()` so `MainActivity.onStop()` never kills `MaskActivity`'s listener. Added `reloadWidgets(ids)` so `autoSyncEveryMinute` rebinds once per tick instead of once per widget.
+  - `MaskOverlayService.kt`: extended `LifecycleService` + `SavedStateRegistryOwner` + `ViewModelStoreOwner` and attached `ViewTree*` owners so Compose no longer crashes on launch; switched to `ServiceCompat.startForeground` with `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` on API 34+; unified rendering via `WidgetHostSurface` + `computeWidgetTransform` + `displayFrameSize` + full styling + `overlayText`.
+  - `MaskActivity.kt`: fixed `cornerHandle` drag state (remembered via `rememberUpdatedState` and keyed `pointerInput(widget.id, corner)` so recompositions mid-drag no longer wipe `start` and snap back); switched `autoSyncEveryMinute` to `reloadWidgets`; removed unused local `fun step(...)`.
+  - `MaskPrefs.kt`: aligned `widthDp`/`heightDp` clamps to `80..1200` / `60..1200` (matching `MaskActivity`'s `1200dp` max so `dragFrames` cannot get stuck); collision-safe `addWidget` id generation; removed `normalizeLayout` auto-rearrange that moved intentionally close user widgets.
+  - `DebugLog.kt`: moved file append/trim off caller/UI thread to a single daemon executor, trimming every 50 writes.
+  - `AndroidManifest.xml`: set `android:allowBackup="false"` so device-local `appWidgetId`s are not restored onto a new install/device.
+  - `app/build.gradle.kts`: bumped `versionCode` 34 → 35, `versionName` `1.20-mask-editor-panel` → `1.21-stability-fixes`.
+- Pending: push to GitHub, verify CI green, download APK to `latest-apk/`, report local path + SHA256.
+
 ## Investigation (2026-12-22) — fingerprint-friendly lock without Play Protect
 - User asked why v18 lock-on-exit asks for PIN/password instead of fingerprint, and whether power-button-style locking is possible without triggering Play Protect.
 - Root cause confirmed from official `DevicePolicyManager.lockNow()` docs: "After this method is called, the device must be unlocked using strong authentication (PIN, pattern, or password)." So `lockNow()` can NEVER keep fingerprint unlock, regardless of flags/policies.

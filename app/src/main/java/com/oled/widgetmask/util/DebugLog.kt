@@ -5,23 +5,34 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 object DebugLog {
     private const val MAX_LINES = 400
     private val lines = ArrayDeque<String>(MAX_LINES)
     private val fmt = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "awod-debug-log").apply { isDaemon = true }
+    }
+    @Volatile private var writesSinceTrim = 0
 
     @Synchronized
     fun log(tag: String, msg: String) {
         val line = "${fmt.format(Date())} [$tag] $msg"
         if (lines.size >= MAX_LINES) lines.removeFirst()
         lines.addLast(line)
-        runCatching {
-            // Best-effort local file for bug reports; no network, no background work.
-            val f = file()
-            f.parentFile?.mkdirs()
-            f.appendText(line + "\n")
-            trimFile(f)
+        // Best-effort async local file for bug reports; never block the UI thread.
+        ioExecutor.execute {
+            runCatching {
+                val f = file()
+                f.parentFile?.mkdirs()
+                f.appendText(line + "\n")
+                writesSinceTrim += 1
+                if (writesSinceTrim >= 50) {
+                    writesSinceTrim = 0
+                    trimFile(f)
+                }
+            }
         }
     }
 
@@ -31,7 +42,8 @@ object DebugLog {
     @Synchronized
     fun clear() {
         lines.clear()
-        runCatching { file().delete() }
+        writesSinceTrim = 0
+        ioExecutor.execute { runCatching { file().delete() } }
     }
 
     private fun file(): File = File(appCacheDir(), "awod-debug.log")

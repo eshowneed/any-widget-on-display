@@ -60,5 +60,7 @@ Support multiple mask widgets (unlimited) with independent position/size, manage
 - License: MIT added in root `LICENSE` (owner chose MIT on 2026-12-19); GitHub detects it as MIT.
 
 ## Orphans & Pending
-- On-device verification by user required: mask scroll persistence after exit/re-entry, view-mode scrolling, no app launch on widget tap, explicit **Edit** mode selection/move/resize, red **X** removal, crop region correctness, black/transparent/white-text styling on real widgets, picker grouping/search, tap-empty lock, double-tap exit, setup+mask scroll persistence, burn-in horizontal, and update-over-existing-install (same signature).
+- `v35` (`1.21-stability-fixes`, `minSdk = 24`, `targetSdk = 34`, `compileSdk = 34`): shared `OledWidgetMaskApp.hostManager` with ref-counted listening, `MaskOverlayService` Compose `ViewTree*` owners + transform/style parity + API 34 FGS type, `MaskPrefs` clamp parity (`80..1200`/`60..1200`) + non-destructive `normalizeLayout`, `MaskActivity` recomposition-safe `cornerHandle` drag + single-rebind `reloadWidgets`, async `DebugLog` writer, `allowBackup="false"`.
+- Note: `LockAccessibilityService.kt` / `res/xml/accessibility_lock.xml` remain unused and undeclared in manifest (Play Protect).
+- Pending: CI build verification for v35 + local APK download; on-device verification of v35 (mask drag/resize past 800dp, corner handles mid-nudge/refresh, auto-sync, overlay mode launch + parity, update-over-existing-install).
 

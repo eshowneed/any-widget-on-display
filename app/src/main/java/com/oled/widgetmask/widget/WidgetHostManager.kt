@@ -38,6 +38,9 @@ class WidgetHostManager(private val context: Context) {
     // the cached host view. When one leaves composition, the view is reattached to the
     // most recently registered surface so previews never go blank after closing a dialog.
     private val hostContainers = HashMap<Int, LinkedHashMap<android.view.ViewGroup, () -> Unit>>()
+    // Ref-count active Activities/Services so MainActivity.onStop() never stops listening
+    // while MaskActivity or MaskOverlayService is already started on the same hostId.
+    private var listenCount = 0
 
     @Synchronized
     fun registerHostContainer(appWidgetId: Int, container: android.view.ViewGroup, reattach: () -> Unit) {
@@ -66,12 +69,21 @@ class WidgetHostManager(private val context: Context) {
         if (reattach != null) reattach() else hostContainers.remove(appWidgetId)
     }
 
+    @Synchronized
     fun startListening() {
-        host.startListening()
+        listenCount += 1
+        if (listenCount == 1) {
+            runCatching { host.startListening() }
+        }
     }
 
+    @Synchronized
     fun stopListening() {
-        host.stopListening()
+        if (listenCount <= 0) return
+        listenCount -= 1
+        if (listenCount == 0) {
+            runCatching { host.stopListening() }
+        }
     }
 
     fun allocateId(): Int = host.allocateAppWidgetId()
@@ -121,14 +133,21 @@ class WidgetHostManager(private val context: Context) {
      * which the user observed to show fresh content when a plain update broadcast did not.
      */
     fun reloadWidget(appWidgetId: Int) {
-        DebugLog.log("widget", "reloadWidget id=$appWidgetId rebind+update")
-        // Rebind host first so it is actively listening when the provider pushes RemoteViews.
+        reloadWidgets(listOf(appWidgetId))
+    }
+
+    /**
+     * Rebind the host once and nudge each given widget id so multi-widget auto-sync
+     * doesn't bounce stopListening/startListening once per widget.
+     */
+    fun reloadWidgets(appWidgetIds: List<Int>) {
+        if (appWidgetIds.isEmpty()) return
+        DebugLog.log("widget", "reloadWidgets ids=$appWidgetIds rebind+update")
         runCatching {
             host.stopListening()
             host.startListening()
         }
-        // Then nudge the provider for this specific widget id (best-effort).
-        requestUpdate(appWidgetId)
+        appWidgetIds.distinct().forEach { requestUpdate(it) }
     }
 
     fun canBind(appWidgetId: Int, provider: android.content.ComponentName): Boolean {

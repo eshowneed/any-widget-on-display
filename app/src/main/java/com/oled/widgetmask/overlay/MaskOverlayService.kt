@@ -3,13 +3,11 @@
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.Service
-import android.appwidget.AppWidgetHostView
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
-import android.os.IBinder
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -19,42 +17,71 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.oled.widgetmask.OledWidgetMaskApp
 import com.oled.widgetmask.ui.PixelSkipOverlay
 import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.WidgetHostManager
+import com.oled.widgetmask.widget.WidgetHostSurface
+import com.oled.widgetmask.widget.computeWidgetTransform
+import com.oled.widgetmask.widget.displayFrameSize
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 
 /**
- * Optional overlay mode: shows the widget on a pure-black overlay.
+ * Optional overlay mode: shows the widget(s) on a pure-black overlay.
  * NOTE: Fullscreen mask mode is the recommended default for OLED.
  */
-class MaskOverlayService : Service() {
+class MaskOverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelStoreOwner {
     private lateinit var wm: WindowManager
     private lateinit var hostManager: WidgetHostManager
     private var rootView: View? = null
 
+    private val savedStateRegistryController = SavedStateRegistryController.create(this)
+    override val savedStateRegistry: SavedStateRegistry
+        get() = savedStateRegistryController.savedStateRegistry
+
+    private val serviceViewModelStore = ViewModelStore()
+    override val viewModelStore: ViewModelStore
+        get() = serviceViewModelStore
+
     override fun onCreate() {
+        savedStateRegistryController.performRestore(null)
         super.onCreate()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        hostManager = WidgetHostManager(this)
+        hostManager = (application as OledWidgetMaskApp).hostManager
         hostManager.startListening()
 
         startForegroundCompat()
@@ -62,6 +89,8 @@ class MaskOverlayService : Service() {
         val compose = ComposeView(this).apply {
             setBackgroundColor(0xFF000000.toInt())
             setContent {
+                val density = LocalDensity.current
+                val pxPerDp = density.density
                 val prefs by MaskPrefsRepo.flow(this@MaskOverlayService).collectAsState(initial = null)
                 val p = prefs
 
@@ -101,34 +130,73 @@ class MaskOverlayService : Service() {
                     val widgets = p?.widgets.orEmpty().filter { it.visible }
                     widgets.forEach { widget ->
                         key(widget.id, widget.appWidgetId) {
-                            val hostView = remember(widget.appWidgetId) {
-                                val info = hostManager.getInfo(widget.appWidgetId)
-                                if (info != null) hostManager.createHostView(info, widget.appWidgetId, widget.widthDp, widget.heightDp) else null
+                            val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
+                            val (baseWidth, baseHeight) = hostManager.nativeSize(info)
+                            val hostView = remember(widget.appWidgetId, info) {
+                                info?.let { hostManager.getHostView(it, widget.appWidgetId) }
                             }
                             if (hostView != null) {
+                                val (frameWidthDp, frameHeightDp) = widget.displayFrameSize()
                                 val xDp = widget.offsetXDp + if (p?.burnInEnabled == true) horizontalNudgeDp else 0
                                 val yDp = widget.offsetYDp + if (p?.burnInEnabled == true) verticalNudgeDp else 0
+                                val transform = computeWidgetTransform(
+                                    baseW = baseWidth.toFloat(),
+                                    baseH = baseHeight.toFloat(),
+                                    frameW = frameWidthDp,
+                                    frameH = frameHeightDp,
+                                    scaleContent = widget.scaleContent,
+                                    cropX = widget.cropX.coerceIn(0f, 1f),
+                                    cropY = widget.cropY.coerceIn(0f, 1f),
+                                    cropW = widget.cropWidth.coerceIn(0.05f, 1f),
+                                    cropH = widget.cropHeight.coerceIn(0.05f, 1f),
+                                    nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
+                                )
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
-                                        .size(widget.widthDp.dp, widget.heightDp.dp)
+                                        .size(frameWidthDp.dp, frameHeightDp.dp)
+                                        .clipToBounds(),
+                                    contentAlignment = Alignment.TopStart
                                 ) {
-                                    AndroidView(
-                                        factory = { _ ->
-                                            (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
-                                            hostView.apply {
-                                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                                                isClickable = false
-                                                isLongClickable = false
-                                            }
-                                        },
-                                        update = { view ->
-                                            hostManager.updateSize(view, widget.widthDp, widget.heightDp)
-                                            hostManager.applyWidgetStyle(view, widget.backgroundMode, widget.forceWhiteText)
-                                        },
-                                        modifier = Modifier.fillMaxSize()
+                                    WidgetHostSurface(
+                                        hostManager = hostManager,
+                                        hostView = hostView,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .requiredSize(baseWidth.dp, baseHeight.dp)
+                                            .graphicsLayer {
+                                                transformOrigin = TransformOrigin(0f, 0f)
+                                                scaleX = transform.scaleX
+                                                scaleY = transform.scaleY
+                                                translationX = transform.translationXDp * pxPerDp
+                                                translationY = transform.translationYDp * pxPerDp
+                                            },
+                                        onUpdate = { view ->
+                                            hostManager.applyWidgetStyle(
+                                                view,
+                                                widget.backgroundMode,
+                                                widget.forceWhiteText,
+                                                widget.backgroundColorArgb,
+                                                widget.textColorArgb
+                                            )
+                                            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                            view.isClickable = false
+                                            view.isLongClickable = false
+                                            view.isFocusable = false
+                                            view.isFocusableInTouchMode = false
+                                        }
                                     )
+                                    if (widget.overlayText.isNotBlank()) {
+                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = widget.overlayText,
+                                                color = Color(widget.overlayTextColorArgb),
+                                                fontSize = widget.overlayTextSizeSp.coerceIn(8, 96).sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -155,10 +223,17 @@ class MaskOverlayService : Service() {
 
         val container = FrameLayout(this).apply {
             setBackgroundColor(0xFF000000.toInt())
-            addView(compose, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            ))
+            // Compose requires ViewTree owners on WindowManager-attached service roots.
+            setViewTreeLifecycleOwner(this@MaskOverlayService)
+            setViewTreeSavedStateRegistryOwner(this@MaskOverlayService)
+            setViewTreeViewModelStoreOwner(this@MaskOverlayService)
+            addView(
+                compose,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
         }
 
         rootView = container
@@ -166,13 +241,12 @@ class MaskOverlayService : Service() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
         rootView?.let { runCatching { wm.removeView(it) } }
         rootView = null
         hostManager.stopListening()
+        serviceViewModelStore.clear()
+        super.onDestroy()
     }
-
-    override fun onBind(intent: Intent?): IBinder? = null
 
     private fun overlayType(): Int {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -198,6 +272,11 @@ class MaskOverlayService : Service() {
             .setOngoing(true)
             .build()
 
-        startForeground(1001, notification)
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, 1001, notification, fgsType)
     }
 }

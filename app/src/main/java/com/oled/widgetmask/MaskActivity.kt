@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -116,7 +117,7 @@ class MaskActivity : ComponentActivity() {
         // Keep the display awake while the mask is open (glanceable/prayer-time use case).
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
-        hostManager = WidgetHostManager(this)
+        hostManager = (application as OledWidgetMaskApp).hostManager
 
         setContent {
             OledWidgetMaskTheme {
@@ -369,8 +370,8 @@ private fun MaskScreen(
         if (!autoSyncEnabled || visibleWidgets.isEmpty()) return@LaunchedEffect
         while (true) {
             delay(60_000L)
+            hostManager.reloadWidgets(visibleWidgets.map { it.appWidgetId })
             visibleWidgets.forEach { w ->
-                hostManager.reloadWidget(w.appWidgetId)
                 refreshNonces[w.id] = (refreshNonces[w.id] ?: 0) + 1
             }
         }
@@ -876,11 +877,13 @@ private fun BoxScope.MaskSelectionOverlay(
     val fh = frame[3]
     val handleDp = 26f
 
-    var start: FloatArray? = null
-    var dragZoom = zoom
+    val latestWidget by rememberUpdatedState(widget)
+    val latestDragFrame by rememberUpdatedState(dragFrame)
+    val latestZoom by rememberUpdatedState(zoom)
+    val latestOnDragFrameChange by rememberUpdatedState(onDragFrameChange)
+    val latestActions by rememberUpdatedState(actions)
 
-    fun cornerGeometry(corner: Int, dx: Float, dy: Float): FloatArray {
-        val s = start ?: return floatArrayOf(widget.offsetXDp, widget.offsetYDp, fw, fh)
+    fun cornerGeometry(s: FloatArray, dragZoom: Float, corner: Int, dx: Float, dy: Float): FloatArray {
         val sx = s[0]; val sy = s[1]; val sw = s[2]; val sh = s[3]
         val minW = 120f * dragZoom; val maxW = 1200f * dragZoom
         val minH = 80f * dragZoom; val maxH = 1200f * dragZoom
@@ -919,37 +922,43 @@ private fun BoxScope.MaskSelectionOverlay(
                 .offset { IntOffset(cx.dp.roundToPx(), cy.dp.roundToPx()) }
                 .size(handleDp.dp)
                 .background(Color(0xFF4A90E2), RoundedCornerShape(4.dp))
-                .pointerInput(widget.id) {
+                .pointerInput(widget.id, corner) {
+                    var start: FloatArray? = null
+                    var dragZoom = 1f
                     var accDx = 0f
                     var accDy = 0f
                     detectDragGestures(
                         onDragStart = {
                             // Capture raw frame without burn-in nudge so committed offsets
                             // don't bake the nudge in (which causes post-release jump/drift).
-                            dragZoom = zoom
-                            val baseW = dragFrame?.get(2) ?: widget.displayFrameSize().first
-                            val baseH = dragFrame?.get(3) ?: widget.displayFrameSize().second
-                            start = floatArrayOf(dragFrame?.get(0) ?: widget.offsetXDp, dragFrame?.get(1) ?: widget.offsetYDp, baseW, baseH)
+                            val w = latestWidget
+                            val df = latestDragFrame
+                            dragZoom = latestZoom
+                            val baseW = df?.get(2) ?: w.displayFrameSize().first
+                            val baseH = df?.get(3) ?: w.displayFrameSize().second
+                            start = floatArrayOf(df?.get(0) ?: w.offsetXDp, df?.get(1) ?: w.offsetYDp, baseW, baseH)
                             accDx = 0f; accDy = 0f
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
+                            val s = start ?: return@detectDragGestures
                             accDx += with(density) { dragAmount.x.toDp().value }
                             accDy += with(density) { dragAmount.y.toDp().value }
-                            onDragFrameChange(cornerGeometry(corner, accDx, accDy))
+                            latestOnDragFrameChange(cornerGeometry(s, dragZoom, corner, accDx, accDy))
                         },
                         onDragEnd = {
-                            val g = cornerGeometry(corner, accDx, accDy)
-                            if (accDx != 0f || accDy != 0f) {
+                            val s = start
+                            if (s != null && (accDx != 0f || accDy != 0f)) {
+                                val g = cornerGeometry(s, dragZoom, corner, accDx, accDy)
                                 // Keep local frame until prefs catch up to prevent snap-back.
-                                onDragFrameChange(g)
-                                actions.onResize(g[0], g[1], g[2], g[3], dragZoom)
+                                latestOnDragFrameChange(g)
+                                latestActions.onResize(g[0], g[1], g[2], g[3], dragZoom)
                             } else {
-                                onDragFrameChange(null)
+                                latestOnDragFrameChange(null)
                             }
                             start = null
                         },
-                        onDragCancel = { onDragFrameChange(null); start = null }
+                        onDragCancel = { latestOnDragFrameChange(null); start = null }
                     )
                 }
         )
@@ -1035,7 +1044,6 @@ private fun MaskToolPalette(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(8.dp)) {
                     Text("Crop (exact frame)", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                    fun step(v: Float, d: Float) = (v + d).coerceIn(0f, 1f)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("X", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(14.dp))
                         SmallBtn("-") { actions.onUpdate { it.copy(cropX = (it.cropX - 0.02f).coerceIn(0f, 1f - it.cropWidth)) } }

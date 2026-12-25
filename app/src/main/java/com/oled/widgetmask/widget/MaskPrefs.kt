@@ -147,11 +147,12 @@ object MaskPrefsRepo {
             val current = currentWidgets(p)
             if (current.any { it.appWidgetId == appWidgetId }) return@edit
             val nextY = current.maxOfOrNull { it.offsetYDp + it.heightDp + 16f } ?: 0f
+            val nextId = max(System.currentTimeMillis(), (current.maxOfOrNull { it.id } ?: 0L) + 1L)
             val next = current + MaskWidget(
-                id = System.currentTimeMillis(),
+                id = nextId,
                 appWidgetId = appWidgetId,
-                widthDp = widthDp.coerceIn(80, 800),
-                heightDp = heightDp.coerceIn(60, 800),
+                widthDp = widthDp.coerceIn(80, 1200),
+                heightDp = heightDp.coerceIn(60, 1200),
                 offsetXDp = 0f,
                 offsetYDp = nextY
             )
@@ -231,26 +232,15 @@ object MaskPrefsRepo {
     }
 
     /**
-     * Fix layouts from earlier broken builds where widgets were center-aligned
-     * and/or given tiny diagonal offsets, causing overlap.
+     * Keep offsets within generous canvas bounds so widgets can bleed past screen edges
+     * without ever rewriting intentionally close user placements.
      */
     private fun normalizeLayout(widgets: List<MaskWidget>): List<MaskWidget> {
-        if (widgets.size <= 1) {
-            return widgets.map {
-                // Allow widgets to bleed past screen edges (negative or oversized offsets).
-                it.copy(offsetXDp = it.offsetXDp.coerceIn(-2000f, 4000f), offsetYDp = it.offsetYDp.coerceIn(-2000f, 4000f))
-            }
-        }
-        val looksLikeBrokenStack = widgets.all { it.offsetXDp >= -40f && it.offsetXDp <= 120f && it.offsetYDp >= -40f && it.offsetYDp <= 120f } &&
-            widgets.zipWithNext().all { (a, b) -> kotlin.math.abs(a.offsetXDp - b.offsetXDp) <= 24f && kotlin.math.abs(a.offsetYDp - b.offsetYDp) <= 24f }
-        if (!looksLikeBrokenStack) {
-            return widgets.map { it.copy(offsetXDp = it.offsetXDp.coerceIn(-2000f, 4000f), offsetYDp = it.offsetYDp.coerceIn(-2000f, 4000f)) }
-        }
-        var y = 0f
-        return widgets.map { w ->
-            val fixed = w.copy(offsetXDp = 0f, offsetYDp = y)
-            y += w.heightDp + 16f
-            fixed
+        return widgets.map {
+            it.copy(
+                offsetXDp = it.offsetXDp.coerceIn(-2000f, 4000f),
+                offsetYDp = it.offsetYDp.coerceIn(-2000f, 4000f)
+            )
         }
     }
 
@@ -267,8 +257,8 @@ object MaskPrefsRepo {
                         MaskWidget(
                             id = o.optLong("id", appWidgetId.toLong()),
                             appWidgetId = appWidgetId,
-                            widthDp = o.optInt("widthDp", 240).coerceIn(80, 800),
-                            heightDp = o.optInt("heightDp", 120).coerceIn(60, 800),
+                            widthDp = o.optInt("widthDp", 240).coerceIn(80, 1200),
+                            heightDp = o.optInt("heightDp", 120).coerceIn(60, 1200),
                             offsetXDp = o.optDouble("offsetXDp", 0.0).toFloat(),
                             offsetYDp = o.optDouble("offsetYDp", 0.0).toFloat(),
                             cropX = o.optDouble("cropX", 0.0).toFloat().coerceIn(0f, 1f),

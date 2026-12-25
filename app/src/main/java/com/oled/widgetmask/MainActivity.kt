@@ -1,4 +1,4 @@
-package com.oled.widgetmask
+﻿package com.oled.widgetmask
 
 import android.content.Intent
 import android.os.Bundle
@@ -14,7 +14,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        hostManager = WidgetHostManager(this)
+        hostManager = (application as OledWidgetMaskApp).hostManager
         setContent {
             OledWidgetMaskTheme {
                 SetupScreen(

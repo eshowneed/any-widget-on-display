@@ -2,8 +2,12 @@
 
 import android.app.Application
 import com.oled.widgetmask.util.DebugLog
+import com.oled.widgetmask.widget.WidgetHostManager
 
 class OledWidgetMaskApp : Application() {
+    // Single shared AppWidgetHost wrapper across MainActivity, MaskActivity, and MaskOverlayService.
+    val hostManager: WidgetHostManager by lazy { WidgetHostManager(this) }
+
     override fun onCreate() {
         super.onCreate()
         DebugLog.init(this)
