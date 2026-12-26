@@ -12,7 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.animation.animateDpAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -592,8 +592,8 @@ private fun activeFrame(
     // During an active drag/resize (dragFrame != null) do NOT add burn-in nudge.
     // Nudge is a periodic idle anti-burn-in shift; baking it into drag coordinates
     // makes the frame drift away from the finger and can be persisted on commit.
-    val nx = if (dragFrame != null) 0 else nudgeX
-    val ny = if (dragFrame != null) 0 else nudgeY
+    val nx = if (dragFrame != null) 0f else nudgeX
+    val ny = if (dragFrame != null) 0f else nudgeY
     return floatArrayOf(
         (dragFrame?.get(0) ?: widget.offsetXDp) + nx,
         (dragFrame?.get(1) ?: widget.offsetYDp) + ny,

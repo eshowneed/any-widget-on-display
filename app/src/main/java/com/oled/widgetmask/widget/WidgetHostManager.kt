@@ -33,7 +33,7 @@ class WidgetHostManager(private val context: Context) {
     // for the same id in every preview replaces that entry, so older previews stop
     // receiving RemoteViews updates. Keep a single shared instance per id instead.
     private val cachedViews = HashMap<Int, AppWidgetHostView>()
-    val host: AppWidgetHost = MaskAppWidgetHost(cachedViews)
+    val host: AppWidgetHost = MaskAppWidgetHost(context, cachedViews)
     // Surfaces (card preview, settings preview, crop editor, mask) that currently display
     // the cached host view. When one leaves composition, the view is reattached to the
     // most recently registered surface so previews never go blank after closing a dialog.
@@ -263,7 +263,7 @@ fun reattachHostView(hostView: AppWidgetHostView, container: android.view.ViewGr
  * Host that renders widgets without letting their PendingIntent clicks launch
  * their apps. All mask gestures are handled by Compose above the view.
  */
-private class MaskAppWidgetHost(private val cachedViews: HashMap<Int, AppWidgetHostView>) :
+private class MaskAppWidgetHost(context: Context, private val cachedViews: HashMap<Int, AppWidgetHostView>) :
     AppWidgetHost(context, MASK_HOST_ID) {
     override fun onCreateView(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo?): AppWidgetHostView {
         // Reuse the cached view when AppWidgetHost.createView() is called so mViews is
