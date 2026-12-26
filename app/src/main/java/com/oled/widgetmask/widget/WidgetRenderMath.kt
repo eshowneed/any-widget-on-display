@@ -41,10 +41,12 @@ fun computeWidgetTransform(
 ): WidgetTransform {
     val safeBaseW = baseW.coerceAtLeast(1f)
     val safeBaseH = baseH.coerceAtLeast(1f)
-    val cx = cropX.coerceIn(0f, 0.98f)
-    val cy = cropY.coerceIn(0f, 0.98f)
-    val cw = cropW.coerceIn(0.02f, 1f - cx)
-    val ch = cropH.coerceIn(0.02f, 1f - cy)
+    // Clamp size first, then position against (1 - size) so the coerceIn range can
+    // never become empty from float rounding (e.g. cropX=0.98 -> 1f - 0.98f = 0.01999998).
+    val cw = cropW.coerceIn(0.02f, 1f)
+    val ch = cropH.coerceIn(0.02f, 1f)
+    val cx = cropX.coerceIn(0f, (1f - cw).coerceAtLeast(0f))
+    val cy = cropY.coerceIn(0f, (1f - ch).coerceAtLeast(0f))
     val srcW = (cw * safeBaseW).coerceAtLeast(1f)
     val srcH = (ch * safeBaseH).coerceAtLeast(1f)
     val targetW = (frameW * extraScale).coerceAtLeast(1f)

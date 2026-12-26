@@ -1576,8 +1576,8 @@ private fun WidgetSettingsDialog(
     var offsetY by remember(widget.id) { mutableStateOf(widget.offsetYDp) }
     var cropX by remember(widget.id) { mutableStateOf(widget.cropX.coerceIn(0f, maxPos)) }
     var cropY by remember(widget.id) { mutableStateOf(widget.cropY.coerceIn(0f, maxPos)) }
-    var cropW by remember(widget.id) { mutableStateOf(widget.cropWidth.coerceIn(minCrop, 1f - cropX)) }
-    var cropH by remember(widget.id) { mutableStateOf(widget.cropHeight.coerceIn(minCrop, 1f - cropY)) }
+    var cropW by remember(widget.id) { mutableStateOf(widget.cropWidth.coerceIn(minCrop, (1f - cropX).coerceAtLeast(minCrop))) }
+    var cropH by remember(widget.id) { mutableStateOf(widget.cropHeight.coerceIn(minCrop, (1f - cropY).coerceAtLeast(minCrop))) }
     var bgMode by remember(widget.id) { mutableStateOf(widget.backgroundMode.coerceIn(0, 2)) }
     var whiteText by remember(widget.id) { mutableStateOf(widget.forceWhiteText) }
     var scaleContent by remember(widget.id) { mutableStateOf(widget.scaleContent) }
@@ -1775,10 +1775,10 @@ private fun WidgetSettingsDialog(
                             cropY = it.coerceIn(0f, 1f - cropH)
                         }
                         LabeledSlider("Visible width", cropW, "${(cropW * 100).roundToInt()}%", minCrop..1f) {
-                            cropW = it.coerceIn(minCrop, 1f - cropX)
+                            cropW = it.coerceIn(minCrop, (1f - cropX).coerceAtLeast(minCrop))
                         }
                         LabeledSlider("Visible height", cropH, "${(cropH * 100).roundToInt()}%", minCrop..1f) {
-                            cropH = it.coerceIn(minCrop, 1f - cropY)
+                            cropH = it.coerceIn(minCrop, (1f - cropY).coerceAtLeast(minCrop))
                         }
                         Spacer(Modifier.height(6.dp))
                         OutlinedButton(
@@ -1883,8 +1883,8 @@ private fun WidgetCropStylingDialog(
 
     var cropX by remember(widget.id) { mutableStateOf(widget.cropX.coerceIn(0f, maxPos)) }
     var cropY by remember(widget.id) { mutableStateOf(widget.cropY.coerceIn(0f, maxPos)) }
-    var cropW by remember(widget.id) { mutableStateOf(widget.cropWidth.coerceIn(minCrop, 1f - cropX)) }
-    var cropH by remember(widget.id) { mutableStateOf(widget.cropHeight.coerceIn(minCrop, 1f - cropY)) }
+    var cropW by remember(widget.id) { mutableStateOf(widget.cropWidth.coerceIn(minCrop, (1f - cropX).coerceAtLeast(minCrop))) }
+    var cropH by remember(widget.id) { mutableStateOf(widget.cropHeight.coerceIn(minCrop, (1f - cropY).coerceAtLeast(minCrop))) }
     var bgMode by remember(widget.id) { mutableStateOf(widget.backgroundMode.coerceIn(0, 2)) }
     var whiteText by remember(widget.id) { mutableStateOf(widget.forceWhiteText) }
 
@@ -1997,26 +1997,26 @@ private fun WidgetCropStylingDialog(
                                                     1 -> {
                                                         val nx = (cropX + dx).coerceIn(0f, cropX + cropW - minCrop)
                                                         val ny = (cropY + dy).coerceIn(0f, cropY + cropH - minCrop)
-                                                        cropW = (cropW + cropX - nx).coerceIn(minCrop, 1f - nx)
-                                                        cropH = (cropH + cropY - ny).coerceIn(minCrop, 1f - ny)
+                                                        cropW = (cropW + cropX - nx).coerceIn(minCrop, (1f - nx).coerceAtLeast(minCrop))
+                                                        cropH = (cropH + cropY - ny).coerceIn(minCrop, (1f - ny).coerceAtLeast(minCrop))
                                                         cropX = nx
                                                         cropY = ny
                                                     }
                                                     2 -> {
                                                         val ny = (cropY + dy).coerceIn(0f, cropY + cropH - minCrop)
-                                                        cropW = (cropW + dx).coerceIn(minCrop, 1f - cropX)
-                                                        cropH = (cropH + cropY - ny).coerceIn(minCrop, 1f - ny)
+                                                        cropW = (cropW + dx).coerceIn(minCrop, (1f - cropX).coerceAtLeast(minCrop))
+                                                        cropH = (cropH + cropY - ny).coerceIn(minCrop, (1f - ny).coerceAtLeast(minCrop))
                                                         cropY = ny
                                                     }
                                                     3 -> {
                                                         val nx = (cropX + dx).coerceIn(0f, cropX + cropW - minCrop)
-                                                        cropW = (cropW + cropX - nx).coerceIn(minCrop, 1f - nx)
-                                                        cropH = (cropH + dy).coerceIn(minCrop, 1f - cropY)
+                                                        cropW = (cropW + cropX - nx).coerceIn(minCrop, (1f - nx).coerceAtLeast(minCrop))
+                                                        cropH = (cropH + dy).coerceIn(minCrop, (1f - cropY).coerceAtLeast(minCrop))
                                                         cropX = nx
                                                     }
                                                     4 -> {
-                                                        cropW = (cropW + dx).coerceIn(minCrop, 1f - cropX)
-                                                        cropH = (cropH + dy).coerceIn(minCrop, 1f - cropY)
+                                                        cropW = (cropW + dx).coerceIn(minCrop, (1f - cropX).coerceAtLeast(minCrop))
+                                                        cropH = (cropH + dy).coerceIn(minCrop, (1f - cropY).coerceAtLeast(minCrop))
                                                     }
                                                 }
                                             }
@@ -2125,10 +2125,10 @@ private fun WidgetCropStylingDialog(
                     cropY = it.coerceIn(0f, 1f - cropH)
                 }
                 LabeledSlider("Visible width", cropW, "${(cropW * 100).roundToInt()}%", minCrop..1f) {
-                    cropW = it.coerceIn(minCrop, 1f - cropX)
+                    cropW = it.coerceIn(minCrop, (1f - cropX).coerceAtLeast(minCrop))
                 }
                 LabeledSlider("Visible height", cropH, "${(cropH * 100).roundToInt()}%", minCrop..1f) {
-                    cropH = it.coerceIn(minCrop, 1f - cropY)
+                    cropH = it.coerceIn(minCrop, (1f - cropY).coerceAtLeast(minCrop))
                 }
                 OutlinedButton(
                     onClick = { cropX = 0f; cropY = 0f; cropW = 1f; cropH = 1f },
