@@ -41,29 +41,21 @@ fun computeWidgetTransform(
 ): WidgetTransform {
     val safeBaseW = baseW.coerceAtLeast(1f)
     val safeBaseH = baseH.coerceAtLeast(1f)
-    val cx = cropX.coerceIn(0f, 0.95f)
-    val cy = cropY.coerceIn(0f, 0.95f)
-    val cw = cropW.coerceIn(0.05f, 1f - cx)
-    val ch = cropH.coerceIn(0.05f, 1f - cy)
+    val cx = cropX.coerceIn(0f, 0.98f)
+    val cy = cropY.coerceIn(0f, 0.98f)
+    val cw = cropW.coerceIn(0.02f, 1f - cx)
+    val ch = cropH.coerceIn(0.02f, 1f - cy)
     val srcW = (cw * safeBaseW).coerceAtLeast(1f)
     val srcH = (ch * safeBaseH).coerceAtLeast(1f)
     val targetW = (frameW * extraScale).coerceAtLeast(1f)
     val targetH = (frameH * extraScale).coerceAtLeast(1f)
-    val isCropped = cx > 0.001f || cy > 0.001f || cw < 0.999f || ch < 0.999f
 
     val scale = when {
-        // Cropped region: always fit the selected region exactly into the frame so
-        // editor selection == preview == mask (no "shows more than cropped area").
-        isCropped -> min(targetW / srcW, targetH / srcH)
-        nativeSizeOnly -> {
-            // Frame-only (no crop): keep native content size (scaled only by zoom).
-            // Resizing the frame changes the window, not the content size.
-            nativeScaleCap
-        }
-        else -> {
-            // Content mode: fit the whole widget into the frame.
-            min(targetW / srcW, targetH / srcH)
-        }
+        // Frame-only (no crop): keep native content size (scaled only by zoom).
+        // Resizing the frame changes the window, not the content size.
+        nativeSizeOnly -> nativeScaleCap
+        // Content mode (cropped or full): fit the selected region into the frame.
+        else -> min(targetW / srcW, targetH / srcH)
     }.coerceAtLeast(0.01f)
 
     // Center of the selected source region in host coordinates.

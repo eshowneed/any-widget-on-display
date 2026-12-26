@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 36
-        versionName = "1.22-photo-editor-panel"
+        versionCode = 37
+        versionName = "1.23-editor-bugfixes"
 
         vectorDrawables {
             useSupportLibrary = true

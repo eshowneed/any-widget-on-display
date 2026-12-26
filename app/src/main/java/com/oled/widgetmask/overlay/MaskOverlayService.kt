@@ -147,8 +147,8 @@ class MaskOverlayService : LifecycleService(), SavedStateRegistryOwner, ViewMode
                                     scaleContent = widget.scaleContent,
                                     cropX = widget.cropX.coerceIn(0f, 1f),
                                     cropY = widget.cropY.coerceIn(0f, 1f),
-                                    cropW = widget.cropWidth.coerceIn(0.05f, 1f),
-                                    cropH = widget.cropHeight.coerceIn(0.05f, 1f),
+                                    cropW = widget.cropWidth.coerceIn(0.02f, 1f),
+                                    cropH = widget.cropHeight.coerceIn(0.02f, 1f),
                                     nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
                                 )
                                 Box(
@@ -188,7 +188,17 @@ class MaskOverlayService : LifecycleService(), SavedStateRegistryOwner, ViewMode
                                         }
                                     )
                                     if (widget.overlayText.isNotBlank()) {
-                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .offset {
+                                                    IntOffset(
+                                                        (widget.overlayTextOffsetX.coerceIn(-0.5f, 0.5f) * frameWidthDp).dp.roundToPx(),
+                                                        (widget.overlayTextOffsetY.coerceIn(-0.5f, 0.5f) * frameHeightDp).dp.roundToPx()
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Text(
                                                 text = widget.overlayText,
                                                 color = Color(widget.overlayTextColorArgb),

@@ -1,6 +1,19 @@
 # PROGRESS
 
-## v36 Photo-editor Mask Panel (2026-12-26) — CI GREEN (LATEST)
+## v37 Editor Bug Fixes (2026-12-26) — IN PROGRESS
+- User-reported v36 issues and fixes:
+  1. **Widget vanishes while editing until refresh/deselect** — root cause: `AppWidgetHost.stopListening()` clears its internal `mViews` and resets `view.appWidgetId` to -1, leaving our cached views orphaned and `WidgetHostSurface` registering under a wrong id. Fix: `MaskAppWidgetHost.onCreateView` reuses the cached view; `getHostView()` always calls `host.createView()` so `mViews`/`appWidgetId` stay valid; `reloadWidgets()` no longer calls `stopListening()`/`startListening()`, it recreates the cached view through `host.createView()` then broadcasts updates; auto-sync now uses `notifyWidgetsUpdated()` (broadcast-only).
+  2. **Widget flashes / shakes** — root causes: (a) `reloadWidgets`/auto-sync bounced `host.stopListening()`/`host.startListening()`, clearing children; (b) `reattachHostView()` unconditionally removed & re-added the shared `AppWidgetHostView` on every Compose recomposition (including every burn-in animation frame). Fix: no `stopListening()` bounce; `reattachHostView()` returns immediately when view is already attached to target container; burn-in nudge smoothly animated (`animateDpAsState` + `tween(450)`).
+  - Also fixed `WidgetHostManager` property init order (`cachedViews` must be declared before `host = MaskAppWidgetHost(cachedViews)`).
+  - Overlay text drag Box is sized to the text itself (centered parent), so dragging the caption moves only the caption and the rest of the widget still drags normally.
+  3. **Crop sliders limited / fight the thumb** — `EditorSlider` now keeps local dragging state (no DataStore round-trip snapping), dynamic ranges (`0..1-cropWidth`, `0.02..1-cropX`), crop min widened `0.05 → 0.02` in `WidgetRenderMath`, `MaskPrefs` parse, `SetupScreen`, `MaskOverlayService`, and `MaskActivity`; one undo entry per drag gesture (`onBeginEdit`), no undo flooding.
+  4. **Zoom slider oscillates when dragged** — uses absolute `onSetZoom(v)` instead of multiplying a stale `zoom` factor during drag; same smooth local slider state.
+  5. **Scale mode no effect** — `computeWidgetTransform` now checks `nativeSizeOnly` before `isCropped`, so `Frame only` / `Scale content` works even when a crop is set.
+  6. **Overlay text typing reorder ("hello" → "elloh") + not movable** — `MaskEditorPanel` uses local `TextFieldValue` state (commits to DataStore without feeding stale text back into the field); added `overlayTextOffsetX/Y` to `MaskWidget` with JSON persistence; text is draggable on the widget in edit+selected mode, with a `Center` button in the Text tab; `MaskOverlayService` renders text at the same offset; fixed PowerShell-expanded `"%"`/`"sp"` placeholders in slider value labels.
+- Files touched: `MaskActivity.kt`, `MaskPrefs.kt`, `WidgetRenderMath.kt`, `WidgetHostManager.kt`, `MaskOverlayService.kt`, `SetupScreen.kt`, `app/build.gradle.kts` (`versionCode 37`, `1.23-editor-bugfixes`).
+- Pending: push to GitHub, CI green, download local APK, update docs.
+
+## v36 Photo-editor Mask Panel (2026-12-26) — CI GREEN (PREVIOUS)
 - **Latest green APK (local, ready to test):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.22-photo-editor-panel-v36-run203.apk`
   - SHA256: `4BF875F9DB4205A1225BDDB8BBE79215C2EB8EB2F0A99C15A3B1A846C45CA314`
   - Size: `16620612` bytes

@@ -29,11 +29,11 @@ private const val MASK_HOST_ID = 0x4F4C4544 // "OLED"
 
 class WidgetHostManager(private val context: Context) {
     private val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context)
-    val host: AppWidgetHost = MaskAppWidgetHost(context)
     // AppWidgetHost.mViews keeps only ONE host view per appWidgetId. Recreating a view
     // for the same id in every preview replaces that entry, so older previews stop
     // receiving RemoteViews updates. Keep a single shared instance per id instead.
     private val cachedViews = HashMap<Int, AppWidgetHostView>()
+    val host: AppWidgetHost = MaskAppWidgetHost(cachedViews)
     // Surfaces (card preview, settings preview, crop editor, mask) that currently display
     // the cached host view. When one leaves composition, the view is reattached to the
     // most recently registered surface so previews never go blank after closing a dialog.
@@ -100,8 +100,9 @@ class WidgetHostManager(private val context: Context) {
     /** One host view per appWidgetId, laid out at native size and shared by all surfaces. */
     @Synchronized
     fun getHostView(info: AppWidgetProviderInfo, appWidgetId: Int): AppWidgetHostView {
-        cachedViews[appWidgetId]?.let { return it }
         val (w, h) = nativeSize(info)
+        // Always route through AppWidgetHost.createView so mViews contains this view and
+        // appWidgetId/info are restored after any stopListening() cycle.
         val view = createHostView(info, appWidgetId, w, h)
         cachedViews[appWidgetId] = view
         return view
@@ -137,17 +138,39 @@ class WidgetHostManager(private val context: Context) {
     }
 
     /**
-     * Rebind the host once and nudge each given widget id so multi-widget auto-sync
-     * doesn't bounce stopListening/startListening once per widget.
+     * Recreate the cached host views for these ids through AppWidgetHost (which refreshes
+     * its internal mViews map) and nudge their providers. Never calls stopListening(),
+     * which would clear mViews / detach cached views and make widgets vanish mid-edit.
      */
+    @Synchronized
     fun reloadWidgets(appWidgetIds: List<Int>) {
-        if (appWidgetIds.isEmpty()) return
-        DebugLog.log("widget", "reloadWidgets ids=$appWidgetIds rebind+update")
-        runCatching {
-            host.stopListening()
-            host.startListening()
+        val ids = appWidgetIds.distinct()
+        if (ids.isEmpty()) return
+        DebugLog.log("widget", "reloadWidgets ids=$ids rebind views + update")
+        ids.forEach { id ->
+            val info = getInfo(id)
+            if (info != null) {
+                val (w, h) = nativeSize(info)
+                cachedViews[id] = createHostView(info, id, w, h)
+            }
         }
-        appWidgetIds.distinct().forEach { requestUpdate(it) }
+        notifyWidgetsUpdated(ids)
+    }
+
+    /** Best-effort provider nudge without recreating host views (no flicker). */
+    fun notifyWidgetsUpdated(appWidgetIds: List<Int>) {
+        val ids = appWidgetIds.distinct()
+        if (ids.isEmpty()) return
+        ids.groupBy { getInfo(it)?.provider }.forEach { (provider, grouped) ->
+            if (provider == null) return@forEach
+            runCatching {
+                context.sendBroadcast(android.content.Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
+                    component = provider
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, grouped.toIntArray())
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, grouped.first())
+                })
+            }
+        }
     }
 
     fun canBind(appWidgetId: Int, provider: android.content.ComponentName): Boolean {
@@ -221,26 +244,31 @@ class WidgetHostManager(private val context: Context) {
 
 /** Attach a single cached host view into the given Compose-owned container. */
 fun reattachHostView(hostView: AppWidgetHostView, container: android.view.ViewGroup) {
-    (hostView.parent as? android.view.ViewGroup)?.removeView(hostView)
-    if (hostView.parent !== container) {
-        container.removeAllViews()
-        container.addView(
-            hostView,
-            android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-            )
+    val currentParent = hostView.parent as? android.view.ViewGroup
+    // Never detach and re-add the same host view when it is already in this container:
+    // that happens on every Compose recomposition and makes widgets visibly flash/shake.
+    if (currentParent === container) return
+    currentParent?.removeView(hostView)
+    container.removeAllViews()
+    container.addView(
+        hostView,
+        android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
         )
-    }
+    )
 }
 
 /**
  * Host that renders widgets without letting their PendingIntent clicks launch
  * their apps. All mask gestures are handled by Compose above the view.
  */
-private class MaskAppWidgetHost(context: Context) : AppWidgetHost(context, MASK_HOST_ID) {
+private class MaskAppWidgetHost(private val cachedViews: HashMap<Int, AppWidgetHostView>) :
+    AppWidgetHost(context, MASK_HOST_ID) {
     override fun onCreateView(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo?): AppWidgetHostView {
-        return MaskAppWidgetHostView(context)
+        // Reuse the cached view when AppWidgetHost.createView() is called so mViews is
+        // repopulated with the same instance instead of leaving cached views orphaned.
+        return cachedViews[appWidgetId] ?: MaskAppWidgetHostView(context)
     }
 }
 

@@ -1056,8 +1056,8 @@ private fun WidgetPreview(
             val boxH = maxHeight.value
             val cropX = widget.cropX.coerceIn(0f, 1f)
             val cropY = widget.cropY.coerceIn(0f, 1f)
-            val cropW = widget.cropWidth.coerceIn(0.05f, 1f)
-            val cropH = widget.cropHeight.coerceIn(0.05f, 1f)
+            val cropW = widget.cropWidth.coerceIn(0.02f, 1f)
+            val cropH = widget.cropHeight.coerceIn(0.02f, 1f)
             val useCrop = applyCrop && (cropX > 0f || cropY > 0f || cropW < 1f || cropH < 1f)
             val effCropX = if (useCrop) cropX else 0f
             val effCropY = if (useCrop) cropY else 0f

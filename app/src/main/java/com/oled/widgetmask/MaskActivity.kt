@@ -12,6 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.animation.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +84,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.oled.widgetmask.ui.theme.OledWidgetMaskTheme
@@ -294,8 +298,13 @@ private fun MaskScreen(
         while (stack.size > 20) stack.removeAt(0)
     }
 
-    fun applyWidgetEdit(widget: MaskWidget, clearFrame: Boolean = false, transform: (MaskWidget) -> MaskWidget) {
-        pushUndo(widget)
+    fun applyWidgetEdit(
+        widget: MaskWidget,
+        clearFrame: Boolean = false,
+        recordUndo: Boolean = true,
+        transform: (MaskWidget) -> MaskWidget
+    ) {
+        if (recordUndo) pushUndo(widget)
         if (clearFrame) dragFrames.remove(widget.id)
         scope.launch { MaskPrefsRepo.updateWidget(context, widget.id, transform) }
     }
@@ -351,27 +360,30 @@ private fun MaskScreen(
             refreshNonces[widget.id] = (refreshNonces[widget.id] ?: 0) + 1
         },
         onToggleScaleContent = { applyWidgetEdit(widget, clearFrame = true) { it.copy(scaleContent = !it.scaleContent) } },
+        onSetZoom = { z -> applyWidgetEdit(widget, clearFrame = true, recordUndo = false) { it.copy(maskZoom = z.coerceIn(0.5f, 3f)) } },
         onZoomChange = { factor -> applyWidgetEdit(widget, clearFrame = true) { it.copy(maskZoom = (it.maskZoom * factor).coerceIn(0.5f, 3f)) } },
         onZoomReset = { applyWidgetEdit(widget, clearFrame = true) { it.copy(maskZoom = 1f) } },
         onResetScaleMode = { applyWidgetEdit(widget, clearFrame = true) { it.copy(scaleContent = true) } },
         onToggleHelp = { showToolHelp = !showToolHelp },
-        onUpdate = { transform -> applyWidgetEdit(widget, clearFrame = false, transform = transform) },
+        onBeginEdit = { pushUndo(widget) },
+        onUpdate = { transform -> applyWidgetEdit(widget, clearFrame = false, recordUndo = false, transform = transform) },
+        onMoveText = { tx, ty ->
+            applyWidgetEdit(widget, clearFrame = false, recordUndo = false) {
+                it.copy(overlayTextOffsetX = tx.coerceIn(-0.5f, 0.5f), overlayTextOffsetY = ty.coerceIn(-0.5f, 0.5f))
+            }
+        },
         onUndo = { undoWidget(widget) },
         canUndo = (undoStacks[widget.id]?.isNotEmpty() == true)
     )
 
-    // 1-minute widget data sync while the mask is open. Uses the exact same reload path
-    // as the mask force-reload icon (provider update broadcast + fresh host view bound to
-    // the latest RemoteViews), without background alarms that would drain battery all day.
+    // 1-minute widget data sync while the mask is open. Uses a broadcast-only nudge
+    // (no host stop/start and no view recreation) so widgets never flicker or vanish.
     val autoSyncEnabled = p?.autoSyncEveryMinute ?: false
     LaunchedEffect(autoSyncEnabled, visibleWidgets.map { it.id to it.appWidgetId }) {
         if (!autoSyncEnabled || visibleWidgets.isEmpty()) return@LaunchedEffect
         while (true) {
             delay(60_000L)
-            hostManager.reloadWidgets(visibleWidgets.map { it.appWidgetId })
-            visibleWidgets.forEach { w ->
-                refreshNonces[w.id] = (refreshNonces[w.id] ?: 0) + 1
-            }
+            hostManager.notifyWidgetsUpdated(visibleWidgets.map { it.appWidgetId })
         }
     }
 
@@ -417,6 +429,11 @@ private fun MaskScreen(
         6 -> -1
         else -> 0
     }
+
+    val nudgeTargetX = (if (p?.burnInEnabled == true) horizontalNudgeDp else 0).toFloat()
+    val nudgeTargetY = (if (p?.burnInEnabled == true) verticalNudgeDp else 0).toFloat()
+    val smoothNudgeX by animateDpAsState(nudgeTargetX.dp, tween(450), label = "burnInX")
+    val smoothNudgeY by animateDpAsState(nudgeTargetY.dp, tween(450), label = "burnInY")
 
     val scrollState = rememberScrollState()
     var restoredScroll by remember { mutableStateOf(false) }
@@ -495,8 +512,8 @@ private fun MaskScreen(
                                 widget = widget,
                                 selected = editMode && widget.id == selectedId,
                                 editMode = editMode,
-                                nudgeX = if (p?.burnInEnabled == true) horizontalNudgeDp else 0,
-                                nudgeY = if (p?.burnInEnabled == true) verticalNudgeDp else 0,
+                                nudgeX = smoothNudgeX.value,
+                                nudgeY = smoothNudgeY.value,
                                 dragFrame = dragFrames[widget.id],
                                 onDragFrameChange = { frame ->
                                     if (frame == null) dragFrames.remove(widget.id)
@@ -531,8 +548,8 @@ private fun MaskScreen(
                         if (frame == null) dragFrames.remove(selectedWidget.id)
                         else dragFrames[selectedWidget.id] = frame
                     },
-                    nudgeX = if (p?.burnInEnabled == true) horizontalNudgeDp else 0,
-                    nudgeY = if (p?.burnInEnabled == true) verticalNudgeDp else 0,
+                    nudgeX = smoothNudgeX.value,
+                    nudgeY = smoothNudgeY.value,
                     viewportWidthDp = maxWidth.value,
                     viewportHeightDp = maxHeight.value,
                     scrollYDp = with(LocalDensity.current) { scrollState.value.toDp().value },
@@ -552,11 +569,14 @@ private data class MaskWidgetActions(
     val onRemove: () -> Unit,
     val onRefresh: () -> Unit,
     val onToggleScaleContent: () -> Unit,
+    val onSetZoom: (Float) -> Unit,
     val onZoomChange: (factor: Float) -> Unit,
     val onZoomReset: () -> Unit,
     val onResetScaleMode: () -> Unit,
     val onToggleHelp: () -> Unit,
+    val onBeginEdit: () -> Unit,
     val onUpdate: ((MaskWidget) -> MaskWidget) -> Unit,
+    val onMoveText: (tx: Float, ty: Float) -> Unit,
     val onUndo: () -> Unit,
     val canUndo: Boolean
 )
@@ -565,8 +585,8 @@ private data class MaskWidgetActions(
 private fun activeFrame(
     widget: MaskWidget,
     dragFrame: FloatArray?,
-    nudgeX: Int,
-    nudgeY: Int
+    nudgeX: Float,
+    nudgeY: Float
 ): FloatArray {
     val (pw, ph) = widget.displayFrameSize()
     // During an active drag/resize (dragFrame != null) do NOT add burn-in nudge.
@@ -617,7 +637,7 @@ private fun BoxScope.MaskToolLegend(onDismiss: () -> Unit) {
                     "CROP — Left/Top/Width/Height sliders + Full, 1:1, 16:9, 4:3 presets" to "Crop",
                     "ADJUST — zoom slider, Frame/Content scale mode" to "Adjust",
                     "STYLE — background & text color swatches" to "Style",
-                    "TEXT — caption text, size and color" to "Text",
+                    "TEXT — caption text, size and color; drag the text on the widget to move it" to "Text",
                     "REFRESH / UNDO / RESET / REMOVE — bottom action row" to null,
                     "CORNER SQUARES — drag any corner to resize the widget frame" to "◻",
                     "DRAG INSIDE FRAME — move widget · DOUBLE-TAP — exit mask" to null
@@ -656,8 +676,8 @@ private fun BoxScope.MaskWidgetItem(
     widget: MaskWidget,
     selected: Boolean,
     editMode: Boolean,
-    nudgeX: Int,
-    nudgeY: Int,
+    nudgeX: Float,
+    nudgeY: Float,
     dragFrame: FloatArray?,
     onDragFrameChange: (FloatArray?) -> Unit,
     onSelect: () -> Unit,
@@ -684,8 +704,8 @@ private fun BoxScope.MaskWidgetItem(
     val frameHeightDp = frame[3]
     val cropX = widget.cropX.coerceIn(0f, 1f)
     val cropY = widget.cropY.coerceIn(0f, 1f)
-    val cropW = widget.cropWidth.coerceIn(0.05f, 1f)
-    val cropH = widget.cropHeight.coerceIn(0.05f, 1f)
+    val cropW = widget.cropWidth.coerceIn(0.02f, 1f)
+    val cropH = widget.cropHeight.coerceIn(0.02f, 1f)
     val transform = computeWidgetTransform(
         baseW = baseWidth.toFloat(),
         baseH = baseHeight.toFloat(),
@@ -759,19 +779,6 @@ private fun BoxScope.MaskWidgetItem(
             }
         )
 
-        // Widget touches stay inside the mask. In edit mode they select/move;
-        // in view mode a long-press selects and enters edit mode.
-        if (widget.overlayText.isNotBlank()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = widget.overlayText,
-                    color = Color(widget.overlayTextColorArgb),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = widget.overlayTextSizeSp.coerceIn(8, 96).sp),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
         if (editMode) {
             if (selected) {
                 Box(
@@ -842,6 +849,63 @@ private fun BoxScope.MaskWidgetItem(
                     }
             )
         }
+
+        // Overlay text sits above the gesture layer so it can be dragged independently
+        // when selected in edit mode ("move the text like a photo caption").
+        // Overlay text sits above the gesture layer, sized to the text itself so only
+        // dragging the caption moves the caption (the rest of the widget still moves normally).
+        if (widget.overlayText.isNotBlank()) {
+            val latestActions by rememberUpdatedState(actions)
+            val textOffsetX = widget.overlayTextOffsetX.coerceIn(-0.5f, 0.5f)
+            val textOffsetY = widget.overlayTextOffsetY.coerceIn(-0.5f, 0.5f)
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (textOffsetX * frameWidthDp).dp.roundToPx(),
+                                (textOffsetY * frameHeightDp).dp.roundToPx()
+                            )
+                        }
+                        .then(
+                            if (editMode && selected) {
+                                Modifier.pointerInput(widget.id) {
+                                    var startX = 0f
+                                    var startY = 0f
+                                    var accX = 0f
+                                    var accY = 0f
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            startX = textOffsetX
+                                            startY = textOffsetY
+                                            accX = 0f; accY = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            accX += with(density) { dragAmount.x.toDp().value }
+                                            accY += with(density) { dragAmount.y.toDp().value }
+                                            val safeW = frameWidthDp.coerceAtLeast(1f)
+                                            val safeH = frameHeightDp.coerceAtLeast(1f)
+                                            latestActions.onMoveText(
+                                                (startX + accX / safeW).coerceIn(-0.5f, 0.5f),
+                                                (startY + accY / safeH).coerceIn(-0.5f, 0.5f)
+                                            )
+                                        }
+                                    )
+                                }
+                            } else Modifier
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = widget.overlayText,
+                        color = Color(widget.overlayTextColorArgb),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = widget.overlayTextSizeSp.coerceIn(8, 96).sp),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
     }
 
 }
@@ -858,8 +922,8 @@ private fun BoxScope.MaskSelectionOverlay(
     widget: MaskWidget,
     dragFrame: FloatArray?,
     onDragFrameChange: (FloatArray?) -> Unit,
-    nudgeX: Int,
-    nudgeY: Int,
+    nudgeX: Float,
+    nudgeY: Float,
     viewportWidthDp: Float,
     viewportHeightDp: Float,
     scrollYDp: Float,
@@ -988,6 +1052,15 @@ private fun MaskEditorPanel(
 ) {
     val density = LocalDensity.current
     var tab by remember(widget.id) { mutableStateOf(0) } // 0 Crop, 1 Adjust, 2 Style, 3 Text
+    // Local text field state avoids DataStore round-trip reordering keystrokes while typing.
+    var textValue by remember(widget.id) { mutableStateOf(TextFieldValue(widget.overlayText)) }
+    var lastCommittedText by remember(widget.id) { mutableStateOf(widget.overlayText) }
+    LaunchedEffect(widget.overlayText) {
+        if (widget.overlayText != lastCommittedText) {
+            textValue = textValue.copy(text = widget.overlayText)
+            lastCommittedText = widget.overlayText
+        }
+    }
     val panelBg = Color(0xE6101620)
     val border = Color(0xFF4A90E2)
     val tabs = listOf("Crop", "Adjust", "Style", "Text")
@@ -1013,11 +1086,29 @@ private fun MaskEditorPanel(
     }
 
     @Composable
-    fun EditorSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, valueText: String, onChange: (Float) -> Unit) {
+    fun EditorSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, valueText: String, onBegin: () -> Unit, onChange: (Float) -> Unit) {
+        var dragging by remember(label) { mutableStateOf(false) }
+        var localValue by remember(label) { mutableFloatStateOf(value.coerceIn(range.start, range.endInclusive)) }
+        LaunchedEffect(value, range.start, range.endInclusive) {
+            if (!dragging) localValue = value.coerceIn(range.start, range.endInclusive)
+        }
+        val shown = if (dragging) localValue.coerceIn(range.start, range.endInclusive) else value.coerceIn(range.start, range.endInclusive)
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(52.dp))
-            Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range,
-                modifier = Modifier.weight(1f).height(32.dp))
+            Slider(
+                value = shown,
+                onValueChange = {
+                    if (!dragging) { dragging = true; onBegin() }
+                    localValue = it
+                    onChange(it)
+                },
+                onValueChangeFinished = {
+                    dragging = false
+                    localValue = localValue.coerceIn(range.start, range.endInclusive)
+                },
+                valueRange = range,
+                modifier = Modifier.weight(1f).height(32.dp)
+            )
             Text(valueText, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(46.dp))
         }
     }
@@ -1055,22 +1146,24 @@ private fun MaskEditorPanel(
             when (tab) {
                 0 -> {
                     Text("Crop frame", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
-                    EditorSlider("Left", widget.cropX, 0f..0.95f, "%") { v -> actions.onUpdate { it.copy(cropX = v.coerceIn(0f, 1f - it.cropWidth)) } }
-                    EditorSlider("Top", widget.cropY, 0f..0.95f, "%") { v -> actions.onUpdate { it.copy(cropY = v.coerceIn(0f, 1f - it.cropHeight)) } }
-                    EditorSlider("Width", widget.cropWidth, 0.05f..1f, "%") { v ->
-                        val cw = v.coerceIn(0.05f, 1f); actions.onUpdate { it.copy(cropWidth = cw, cropX = it.cropX.coerceIn(0f, (1f - cw).coerceAtLeast(0f))) } }
-                    EditorSlider("Height", widget.cropHeight, 0.05f..1f, "%") { v ->
-                        val ch = v.coerceIn(0.05f, 1f); actions.onUpdate { it.copy(cropHeight = ch, cropY = it.cropY.coerceIn(0f, (1f - ch).coerceAtLeast(0f))) } }
+                    EditorSlider("Left", widget.cropX, 0f..0.98f, "${(widget.cropX * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                        actions.onUpdate { it.copy(cropX = v.coerceIn(0f, 1f - it.cropWidth)) } }
+                    EditorSlider("Top", widget.cropY, 0f..0.98f, "${(widget.cropY * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                        actions.onUpdate { it.copy(cropY = v.coerceIn(0f, 1f - it.cropHeight)) } }
+                    EditorSlider("Width", widget.cropWidth, 0.02f..1f, "${(widget.cropWidth * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                        val cw = v.coerceIn(0.02f, 1f); actions.onUpdate { it.copy(cropWidth = cw, cropX = it.cropX.coerceIn(0f, (1f - cw).coerceAtLeast(0f))) } }
+                    EditorSlider("Height", widget.cropHeight, 0.02f..1f, "${(widget.cropHeight * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                        val ch = v.coerceIn(0.02f, 1f); actions.onUpdate { it.copy(cropHeight = ch, cropY = it.cropY.coerceIn(0f, (1f - ch).coerceAtLeast(0f))) } }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Chip("Full") { actions.onUpdate { it.copy(cropX = 0f, cropY = 0f, cropWidth = 1f, cropHeight = 1f) } }
-                        Chip("1:1") { actions.onUpdate { val s = minOf(it.cropWidth, it.cropHeight).coerceIn(0.1f, 1f); val cx = (it.cropX + (it.cropWidth - s) / 2f).coerceIn(0f, 1f - s); val cy = (it.cropY + (it.cropHeight - s) / 2f).coerceIn(0f, 1f - s); it.copy(cropX = cx, cropY = cy, cropWidth = s, cropHeight = s) } }
-                        Chip("16:9") { actions.onUpdate { var cw = it.cropWidth; var ch = (cw * 9f / 16f); if (ch > 1f) { ch = 1f; cw = (ch * 16f / 9f).coerceAtMost(1f) }; val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, 1f - cw); val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, 1f - ch); it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.05f)) } }
-                        Chip("4:3") { actions.onUpdate { var cw = it.cropWidth; var ch = (cw * 3f / 4f); if (ch > 1f) { ch = 1f; cw = (ch * 4f / 3f).coerceAtMost(1f) }; val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, 1f - cw); val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, 1f - ch); it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.05f)) } }
+                        Chip("1:1") { actions.onUpdate { val s = minOf(it.cropWidth, it.cropHeight).coerceIn(0.02f, 1f); val cx = (it.cropX + (it.cropWidth - s) / 2f).coerceIn(0f, 1f - s); val cy = (it.cropY + (it.cropHeight - s) / 2f).coerceIn(0f, 1f - s); it.copy(cropX = cx, cropY = cy, cropWidth = s, cropHeight = s) } }
+                        Chip("16:9") { actions.onUpdate { var cw = it.cropWidth; var ch = (cw * 9f / 16f); if (ch > 1f) { ch = 1f; cw = (ch * 16f / 9f).coerceAtMost(1f) }; val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, 1f - cw); val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, 1f - ch); it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.02f)) } }
+                        Chip("4:3") { actions.onUpdate { var cw = it.cropWidth; var ch = (cw * 3f / 4f); if (ch > 1f) { ch = 1f; cw = (ch * 4f / 3f).coerceAtMost(1f) }; val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, 1f - cw); val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, 1f - ch); it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.02f)) } }
                     }
                 }
                 1 -> {
                     Text("Adjust size", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
-                    EditorSlider("Zoom", zoom, 0.5f..3f, "%") { v -> val factor = (v / zoom).coerceIn(0.5f, 2f); actions.onZoomChange(factor) }
+                    EditorSlider("Zoom", zoom, 0.5f..3f, "${(zoom * 100).roundToInt()}%", actions.onBeginEdit) { v -> actions.onSetZoom(v) }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Chip("Zoom -") { actions.onZoomChange(1f / 1.1f) }
                         Chip("Zoom +") { actions.onZoomChange(1.1f) }
@@ -1101,10 +1194,15 @@ private fun MaskEditorPanel(
                     }
                 }
                 3 -> {
-                    Text("Overlay text", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
+                    Text("Overlay text (drag text on widget to move)", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
                     OutlinedTextField(
-                        value = widget.overlayText,
-                        onValueChange = { v -> actions.onUpdate { it.copy(overlayText = v.take(60)) } },
+                        value = textValue,
+                        onValueChange = { v ->
+                            val next = v.text.take(60)
+                            textValue = v.copy(text = next)
+                            lastCommittedText = next
+                            actions.onUpdate { it.copy(overlayText = next) }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         placeholder = { Text("Type text...") },
@@ -1112,9 +1210,10 @@ private fun MaskEditorPanel(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Chip("A-") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp - 2).coerceIn(8, 96)) } }
-                        Text("sp", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text("${widget.overlayTextSizeSp}sp", color = Color.White, style = MaterialTheme.typography.labelSmall)
                         Chip("A+") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp + 2).coerceIn(8, 96)) } }
-                        Chip("Clear", danger = widget.overlayText.isNotBlank()) { actions.onUpdate { it.copy(overlayText = "") } }
+                        Chip("Center") { actions.onUpdate { it.copy(overlayTextOffsetX = 0f, overlayTextOffsetY = 0f) } }
+                        Chip("Clear", danger = widget.overlayText.isNotBlank()) { textValue = TextFieldValue(""); lastCommittedText = ""; actions.onUpdate { it.copy(overlayText = "") } }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Color", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
@@ -1126,9 +1225,10 @@ private fun MaskEditorPanel(
                 }
             }
 
+
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Chip("Undo", enabled = actions.canUndo, onClick = actions.onUndo)
-                Chip("Reset") { actions.onUpdate { w -> w.copy(cropX=0f,cropY=0f,cropWidth=1f,cropHeight=1f,maskZoom=1f,scaleContent=true,backgroundMode=0,backgroundColorArgb=null,textColorArgb=null,forceWhiteText=false,overlayText="",overlayTextColorArgb=0xFFFFFFFF.toInt(),overlayTextSizeSp=20,previewZoom=1f,previewPanX=0f,previewPanY=0f) } }
+                Chip("Reset") { actions.onUpdate { w -> w.copy(cropX=0f,cropY=0f,cropWidth=1f,cropHeight=1f,maskZoom=1f,scaleContent=true,backgroundMode=0,backgroundColorArgb=null,textColorArgb=null,forceWhiteText=false,overlayText="",overlayTextColorArgb=0xFFFFFFFF.toInt(),overlayTextSizeSp=20,overlayTextOffsetX=0f,overlayTextOffsetY=0f,previewZoom=1f,previewPanX=0f,previewPanY=0f) } }
                 Spacer(Modifier.weight(1f))
                 Chip("Help", onClick = actions.onToggleHelp)
                 if (isRefreshing) { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) } else { Chip("Refresh", onClick = actions.onRefresh) }

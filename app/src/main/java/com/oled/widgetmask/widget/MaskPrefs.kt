@@ -49,7 +49,10 @@ data class MaskWidget(
     // Simple user text overlay rendered on top of the widget frame in the mask.
     val overlayText: String = "",
     val overlayTextColorArgb: Int = 0xFFFFFFFF.toInt(),
-    val overlayTextSizeSp: Int = 20
+    val overlayTextSizeSp: Int = 20,
+    // Normalized offset (-0.5..0.5) of the overlay text from the frame center.
+    val overlayTextOffsetX: Float = 0f,
+    val overlayTextOffsetY: Float = 0f
 )
 
 data class MaskPrefs(
@@ -263,8 +266,8 @@ object MaskPrefsRepo {
                             offsetYDp = o.optDouble("offsetYDp", 0.0).toFloat(),
                             cropX = o.optDouble("cropX", 0.0).toFloat().coerceIn(0f, 1f),
                             cropY = o.optDouble("cropY", 0.0).toFloat().coerceIn(0f, 1f),
-                            cropWidth = o.optDouble("cropWidth", 1.0).toFloat().coerceIn(0.05f, 1f),
-                            cropHeight = o.optDouble("cropHeight", 1.0).toFloat().coerceIn(0.05f, 1f),
+                            cropWidth = o.optDouble("cropWidth", 1.0).toFloat().coerceIn(0.02f, 1f),
+                            cropHeight = o.optDouble("cropHeight", 1.0).toFloat().coerceIn(0.02f, 1f),
                             backgroundMode = o.optInt("backgroundMode", 0).coerceIn(0, 2),
                             forceWhiteText = o.optBoolean("forceWhiteText", false),
                             visible = o.optBoolean("visible", true),
@@ -277,7 +280,9 @@ object MaskPrefsRepo {
                             textColorArgb = if (o.has("textColorArgb") && !o.isNull("textColorArgb")) o.optLong("textColorArgb").toInt() else null,
                             overlayText = o.optString("overlayText", ""),
                             overlayTextColorArgb = o.optLong("overlayTextColorArgb", 0xFFFFFFFF).toInt(),
-                            overlayTextSizeSp = o.optInt("overlayTextSizeSp", 20).coerceIn(8, 96)
+                            overlayTextSizeSp = o.optInt("overlayTextSizeSp", 20).coerceIn(8, 96),
+                            overlayTextOffsetX = o.optDouble("overlayTextOffsetX", 0.0).toFloat().coerceIn(-0.5f, 0.5f),
+                            overlayTextOffsetY = o.optDouble("overlayTextOffsetY", 0.0).toFloat().coerceIn(-0.5f, 0.5f)
                         )
                     )
                 }
@@ -313,6 +318,8 @@ object MaskPrefsRepo {
                     .put("overlayText", w.overlayText)
                     .put("overlayTextColorArgb", w.overlayTextColorArgb.toLong())
                     .put("overlayTextSizeSp", w.overlayTextSizeSp)
+                    .put("overlayTextOffsetX", w.overlayTextOffsetX.toDouble())
+                    .put("overlayTextOffsetY", w.overlayTextOffsetY.toDouble())
             )
         }
         return arr.toString()
