@@ -1,6 +1,9 @@
 # PROGRESS
 
-## v37 Editor Bug Fixes (2026-12-26) — IN PROGRESS
+## v37 Editor Bug Fixes (2026-12-26) — CI GREEN (LATEST)
+- CI run **#206** (`51874260484`) green on `133b841` (`v37: fix CI compile errors (animateDpAsState import, Float nudge, host context)`); first attempt #205 (`ff42992`) failed on 3 compile errors (wrong `animateDpAsState` import, `0` vs `0f` in `activeFrame`, `MaskAppWidgetHost` missing explicit `context` param), all fixed in #206.
+- Local APK: `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.23-editor-bugfixes-v37-run206.apk` (SHA256 `C06144A29AD518F4E8F684BACE2D53E05065830FEF9FF5F8CB194102C47816A7`, size 16620600). APK signing cert SHA256 `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b` — identical to v35/v36 (updateable).
+- Pending: on-device verification of v37 (device disconnected at last check).
 - User-reported v36 issues and fixes:
   1. **Widget vanishes while editing until refresh/deselect** — root cause: `AppWidgetHost.stopListening()` clears its internal `mViews` and resets `view.appWidgetId` to -1, leaving our cached views orphaned and `WidgetHostSurface` registering under a wrong id. Fix: `MaskAppWidgetHost.onCreateView` reuses the cached view; `getHostView()` always calls `host.createView()` so `mViews`/`appWidgetId` stay valid; `reloadWidgets()` no longer calls `stopListening()`/`startListening()`, it recreates the cached view through `host.createView()` then broadcasts updates; auto-sync now uses `notifyWidgetsUpdated()` (broadcast-only).
   2. **Widget flashes / shakes** — root causes: (a) `reloadWidgets`/auto-sync bounced `host.stopListening()`/`host.startListening()`, clearing children; (b) `reattachHostView()` unconditionally removed & re-added the shared `AppWidgetHostView` on every Compose recomposition (including every burn-in animation frame). Fix: no `stopListening()` bounce; `reattachHostView()` returns immediately when view is already attached to target container; burn-in nudge smoothly animated (`animateDpAsState` + `tween(450)`).
@@ -11,7 +14,6 @@
   5. **Scale mode no effect** — `computeWidgetTransform` now checks `nativeSizeOnly` before `isCropped`, so `Frame only` / `Scale content` works even when a crop is set.
   6. **Overlay text typing reorder ("hello" → "elloh") + not movable** — `MaskEditorPanel` uses local `TextFieldValue` state (commits to DataStore without feeding stale text back into the field); added `overlayTextOffsetX/Y` to `MaskWidget` with JSON persistence; text is draggable on the widget in edit+selected mode, with a `Center` button in the Text tab; `MaskOverlayService` renders text at the same offset; fixed PowerShell-expanded `"%"`/`"sp"` placeholders in slider value labels.
 - Files touched: `MaskActivity.kt`, `MaskPrefs.kt`, `WidgetRenderMath.kt`, `WidgetHostManager.kt`, `MaskOverlayService.kt`, `SetupScreen.kt`, `app/build.gradle.kts` (`versionCode 37`, `1.23-editor-bugfixes`).
-- Pending: push to GitHub, CI green, download local APK, update docs.
 
 ## v36 Photo-editor Mask Panel (2026-12-26) — CI GREEN (PREVIOUS)
 - **Latest green APK (local, ready to test):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.22-photo-editor-panel-v36-run203.apk`
