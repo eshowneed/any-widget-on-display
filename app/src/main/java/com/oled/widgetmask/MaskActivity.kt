@@ -1146,14 +1146,22 @@ private fun MaskEditorPanel(
             when (tab) {
                 0 -> {
                     Text("Crop frame", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
-                    EditorSlider("Left", widget.cropX, 0f..0.98f, "${(widget.cropX * 100).roundToInt()}%", actions.onBeginEdit) { v ->
-                        actions.onUpdate { it.copy(cropX = v.coerceIn(0f, 1f - it.cropWidth)) } }
-                    EditorSlider("Top", widget.cropY, 0f..0.98f, "${(widget.cropY * 100).roundToInt()}%", actions.onBeginEdit) { v ->
-                        actions.onUpdate { it.copy(cropY = v.coerceIn(0f, 1f - it.cropHeight)) } }
+                    EditorSlider("Left", widget.cropX, 0f..(1f - widget.cropWidth).coerceAtLeast(0f), "${(widget.cropX * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                        actions.onUpdate { it.copy(cropX = v.coerceIn(0f, (1f - it.cropWidth).coerceAtLeast(0f))) } }
+                    EditorSlider("Top", widget.cropY, 0f..(1f - widget.cropHeight).coerceAtLeast(0f), "${(widget.cropY * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                        actions.onUpdate { it.copy(cropY = v.coerceIn(0f, (1f - it.cropHeight).coerceAtLeast(0f))) } }
                     EditorSlider("Width", widget.cropWidth, 0.02f..1f, "${(widget.cropWidth * 100).roundToInt()}%", actions.onBeginEdit) { v ->
-                        val cw = v.coerceIn(0.02f, 1f); actions.onUpdate { it.copy(cropWidth = cw, cropX = it.cropX.coerceIn(0f, (1f - cw).coerceAtLeast(0f))) } }
+                        val cw = v.coerceIn(0.02f, 1f)
+                        actions.onUpdate {
+                            val center = it.cropX + it.cropWidth / 2f
+                            it.copy(cropWidth = cw, cropX = (center - cw / 2f).coerceIn(0f, (1f - cw).coerceAtLeast(0f)))
+                        } }
                     EditorSlider("Height", widget.cropHeight, 0.02f..1f, "${(widget.cropHeight * 100).roundToInt()}%", actions.onBeginEdit) { v ->
-                        val ch = v.coerceIn(0.02f, 1f); actions.onUpdate { it.copy(cropHeight = ch, cropY = it.cropY.coerceIn(0f, (1f - ch).coerceAtLeast(0f))) } }
+                        val ch = v.coerceIn(0.02f, 1f)
+                        actions.onUpdate {
+                            val center = it.cropY + it.cropHeight / 2f
+                            it.copy(cropHeight = ch, cropY = (center - ch / 2f).coerceIn(0f, (1f - ch).coerceAtLeast(0f)))
+                        } }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Chip("Full") { actions.onUpdate { it.copy(cropX = 0f, cropY = 0f, cropWidth = 1f, cropHeight = 1f) } }
                         Chip("1:1") { actions.onUpdate { val s = minOf(it.cropWidth, it.cropHeight).coerceIn(0.02f, 1f); val cx = (it.cropX + (it.cropWidth - s) / 2f).coerceIn(0f, 1f - s); val cy = (it.cropY + (it.cropHeight - s) / 2f).coerceIn(0f, 1f - s); it.copy(cropX = cx, cropY = cy, cropWidth = s, cropHeight = s) } }

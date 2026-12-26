@@ -1567,7 +1567,7 @@ private fun WidgetSettingsDialog(
         scaleContent: Boolean
     ) -> Unit
 ) {
-    val minCrop = 0.1f
+    val minCrop = 0.02f
     val maxPos = 1f - minCrop
     var tab by remember(widget.id) { mutableStateOf(0) }
     var widthDp by remember(widget.id) { mutableStateOf(widget.widthDp.toFloat()) }
@@ -1768,17 +1768,23 @@ private fun WidgetSettingsDialog(
                             Text("OPEN VISUAL CROP EDITOR")
                         }
                         Spacer(Modifier.height(14.dp))
-                        LabeledSlider("Origin X", cropX, "${(cropX * 100).roundToInt()}%", 0f..maxPos) {
-                            cropX = it.coerceIn(0f, 1f - cropW)
+                        LabeledSlider("Origin X", cropX, "${(cropX * 100).roundToInt()}%", 0f..(1f - cropW).coerceAtLeast(0f)) {
+                            cropX = it.coerceIn(0f, (1f - cropW).coerceAtLeast(0f))
                         }
-                        LabeledSlider("Origin Y", cropY, "${(cropY * 100).roundToInt()}%", 0f..maxPos) {
-                            cropY = it.coerceIn(0f, 1f - cropH)
+                        LabeledSlider("Origin Y", cropY, "${(cropY * 100).roundToInt()}%", 0f..(1f - cropH).coerceAtLeast(0f)) {
+                            cropY = it.coerceIn(0f, (1f - cropH).coerceAtLeast(0f))
                         }
                         LabeledSlider("Visible width", cropW, "${(cropW * 100).roundToInt()}%", minCrop..1f) {
-                            cropW = it.coerceIn(minCrop, (1f - cropX).coerceAtLeast(minCrop))
+                            val nw = it.coerceIn(minCrop, 1f)
+                            val center = cropX + cropW / 2f
+                            cropW = nw
+                            cropX = (center - nw / 2f).coerceIn(0f, (1f - nw).coerceAtLeast(0f))
                         }
                         LabeledSlider("Visible height", cropH, "${(cropH * 100).roundToInt()}%", minCrop..1f) {
-                            cropH = it.coerceIn(minCrop, (1f - cropY).coerceAtLeast(minCrop))
+                            val nh = it.coerceIn(minCrop, 1f)
+                            val center = cropY + cropH / 2f
+                            cropH = nh
+                            cropY = (center - nh / 2f).coerceIn(0f, (1f - nh).coerceAtLeast(0f))
                         }
                         Spacer(Modifier.height(6.dp))
                         OutlinedButton(
@@ -1878,7 +1884,7 @@ private fun WidgetCropStylingDialog(
     ) -> Unit
 ) {
     val density = LocalDensity.current
-    val minCrop = 0.1f
+    val minCrop = 0.02f
     val maxPos = 1f - minCrop
 
     var cropX by remember(widget.id) { mutableStateOf(widget.cropX.coerceIn(0f, maxPos)) }
@@ -2118,17 +2124,23 @@ private fun WidgetCropStylingDialog(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                 ) {
-                LabeledSlider("Origin X", cropX, "${(cropX * 100).roundToInt()}%", 0f..maxPos) {
-                    cropX = it.coerceIn(0f, 1f - cropW)
+                LabeledSlider("Origin X", cropX, "${(cropX * 100).roundToInt()}%", 0f..(1f - cropW).coerceAtLeast(0f)) {
+                    cropX = it.coerceIn(0f, (1f - cropW).coerceAtLeast(0f))
                 }
-                LabeledSlider("Origin Y", cropY, "${(cropY * 100).roundToInt()}%", 0f..maxPos) {
-                    cropY = it.coerceIn(0f, 1f - cropH)
+                LabeledSlider("Origin Y", cropY, "${(cropY * 100).roundToInt()}%", 0f..(1f - cropH).coerceAtLeast(0f)) {
+                    cropY = it.coerceIn(0f, (1f - cropH).coerceAtLeast(0f))
                 }
                 LabeledSlider("Visible width", cropW, "${(cropW * 100).roundToInt()}%", minCrop..1f) {
-                    cropW = it.coerceIn(minCrop, (1f - cropX).coerceAtLeast(minCrop))
+                    val nw = it.coerceIn(minCrop, 1f)
+                    val center = cropX + cropW / 2f
+                    cropW = nw
+                    cropX = (center - nw / 2f).coerceIn(0f, (1f - nw).coerceAtLeast(0f))
                 }
                 LabeledSlider("Visible height", cropH, "${(cropH * 100).roundToInt()}%", minCrop..1f) {
-                    cropH = it.coerceIn(minCrop, (1f - cropY).coerceAtLeast(minCrop))
+                    val nh = it.coerceIn(minCrop, 1f)
+                    val center = cropY + cropH / 2f
+                    cropH = nh
+                    cropY = (center - nh / 2f).coerceIn(0f, (1f - nh).coerceAtLeast(0f))
                 }
                 OutlinedButton(
                     onClick = { cropX = 0f; cropY = 0f; cropW = 1f; cropH = 1f },
