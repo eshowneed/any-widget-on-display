@@ -1,10 +1,10 @@
 # PROGRESS
 
-## v39 Crop Sliders Left/Top vs Width/Height (2026-12-26) — IN PROGRESS
+## v39/v40 Crop Sliders Left/Top vs Width/Height (2026-12-26) — IN PROGRESS
 - User report: "the crop slides left and width do the same thing, and the top and height do the same thing !"
 - Root cause: in `Frame only` (`scaleContent=false`, the default for most widgets), `computeWidgetTransform` used a fixed scale `nativeScaleCap` regardless of `cropW`/`cropH`, so both Left (`cropX`) and Width (`cropWidth`) only shifted `translationX` (Width at half sensitivity) — neither zoomed. Same for Top/Height on Y. Also Left/Top sliders had hardcoded `0..0.98` range even when cropWidth > 0.02, causing thumb snap-back/clamping.
 - Fix:
-  - `WidgetRenderMath.kt`: `nativeSizeOnly -> nativeScaleCap / max(cw, ch)` so shrinking crop width/height magnifies the selected region (distinct zoom vs pan), while full crop keeps native size and frame resize still doesn't resize text/icons. All renderers share `computeWidgetTransform` (mask, live preview, visual crop editor, overlay).
+  - `WidgetRenderMath.kt`: `nativeSizeOnly -> nativeScaleCap / ((cw + ch) / 2f)` so changing *either* crop width or height always changes magnification uniformly (distinct zoom vs pan), while full crop keeps native size and frame resize still doesn't resize text/icons. (`max(cw, ch)` in v39 was insufficient when the other dimension was smaller, so v40 switched to arithmetic mean.) All renderers share `computeWidgetTransform` (mask, live preview, visual crop editor, overlay).
   - `MaskActivity.kt` Crop tab: Left/Top use dynamic range `0..(1 - cropWidth/Height)`; Width/Height resize around the crop center so they zoom symmetrically instead of sliding the origin.
   - `SetupScreen.kt`: `minCrop 0.1 → 0.02` in both dialogs, dynamic Origin slider ranges, centered width/height resize (full parity with mask editor).
   - `app/build.gradle.kts`: `versionCode 39`, `versionName 1.25-crop-sliders`.

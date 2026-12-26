@@ -1,6 +1,5 @@
 package com.oled.widgetmask.widget
 
-import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -57,7 +56,7 @@ fun computeWidgetTransform(
         // Frame-only: keep native content size (scaled only by zoom) when full,
         // but magnify a smaller crop so Width/Height sliders zoom the selected
         // region instead of just panning it like Left/Top do.
-        nativeSizeOnly -> nativeScaleCap / max(cw, ch)
+        nativeSizeOnly -> nativeScaleCap / ((cw + ch) / 2f)
         // Content mode (cropped or full): fit the selected region into the frame.
         else -> min(targetW / srcW, targetH / srcH)
     }.coerceAtLeast(0.01f)
