@@ -1,6 +1,17 @@
 # PROGRESS
 
-## v35 Stability Fixes (2026-12-25) — CI GREEN (LATEST)
+## v36 Photo-editor Mask Panel (2026-12-26) — IN PROGRESS
+- User: mask panel should be like a photo editor, treat the widget like a photo, panel must NOT hide the widget and must be movable.
+- `MaskActivity.kt`: replaced `MaskToolPalette` with movable `MaskEditorPanel` + `MaskSelectionOverlay` (`onClose` locks/deselects):
+  - Draggable header bar (`::: Photo editor` / `Drag bar to move panel`, `Done`) — user can position the panel anywhere so it doesn't cover the widget. Default bottom-centered; clamped to viewport.
+  - Tabs: **Crop** (Left/Top/Width/Height sliders + Full, 1:1, 16:9, 4:3 presets), **Adjust** (zoom slider + zoom -/+/reset + Frame/Content scale mode), **Style** (background + text/icon tint swatches), **Text** (real `OutlinedTextField` caption + size + color swatches).
+  - Bottom action row: `Undo`, `Reset`, `Help`, `Refresh` (spinner while refreshing), `Remove`.
+  - Updated `MaskToolLegend` copy to describe the new panel; removed unused `MaskToolPalette`/`MaskToolButton` and orphaned icon imports.
+  - Existing corner handles + widget drag/persistence untouched; all edits go through existing `MaskWidgetActions` → DataStore so parity with Setup/overlay stays intact.
+- `app/build.gradle.kts`: bumped `versionCode` 35 → 36, `versionName` `1.21-stability-fixes` → `1.22-photo-editor-panel`.
+- Pending: push to GitHub, verify CI green, download local APK to `latest-apk/`, update `PROGRESS.md`/`PROJECT_MAP.md`.
+
+## v35 Stability Fixes (2026-12-25) — CI GREEN (PREVIOUS)
 - **Latest green APK (local, ready to test):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.21-stability-fixes-v35-run201.apk`
   - SHA256: `F0765AEA9F1C2254AA07540ABDB02D4C7104FE9EA33B864B91C83E09EAAEEEF6`
   - Size: `16620600` bytes

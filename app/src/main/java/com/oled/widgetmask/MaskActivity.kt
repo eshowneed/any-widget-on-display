@@ -37,21 +37,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,7 +74,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -539,7 +537,8 @@ private fun MaskScreen(
                     viewportHeightDp = maxHeight.value,
                     scrollYDp = with(LocalDensity.current) { scrollState.value.toDp().value },
                     isRefreshing = refreshingWidgetId == selectedWidget.id,
-                    actions = actionsFor(selectedWidget)
+                    actions = actionsFor(selectedWidget),
+                    onClose = { selectedId = null; editMode = false }
                 )
             }
         }
@@ -612,18 +611,15 @@ private fun BoxScope.MaskToolLegend(onDismiss: () -> Unit) {
                 Text("Tap anywhere outside to close.", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA7B8))
                 Spacer(Modifier.height(12.dp))
                 val entries = listOf(
-                    "ZOOM  (magnifier) — solid zoom of frame + widget, independent of scale mode" to null,
-                    "  −  Zoom out widget" to "−",
-                    "  +  Zoom in widget" to "+",
-                    "  ↺  Reset zoom to the size set in Widget Control" to "↺",
-                    "SCALE  (aspect ratio) — how the widget fits inside the frame when resizing" to null,
-                    "  Frame only — keeps native text/icon size" to "□",
-                    "  Scale content — text/icons grow with the frame" to "▣",
-                    "  Reset — restores Scale content mode" to "Reset",
-                    "REFRESH  (circular arrow) — ask the source app to reload this widget" to "↻",
-                    "INFO  (i) — show or hide this guide" to "i",
-                    "X  (red) — remove this widget from the mask" to "X",
-                    "CORNER SQUARES — drag any corner to resize; the frame follows the widget" to "◻",
+                    "PHOTO EDITOR PANEL — Crop / Adjust / Style / Text tabs for the selected widget" to null,
+                    "  Drag the '::: Photo editor' bar to move the panel anywhere" to ":::",
+                    "  Done — close the panel and lock the widget" to "Done",
+                    "CROP — Left/Top/Width/Height sliders + Full, 1:1, 16:9, 4:3 presets" to "Crop",
+                    "ADJUST — zoom slider, Frame/Content scale mode" to "Adjust",
+                    "STYLE — background & text color swatches" to "Style",
+                    "TEXT — caption text, size and color" to "Text",
+                    "REFRESH / UNDO / RESET / REMOVE — bottom action row" to null,
+                    "CORNER SQUARES — drag any corner to resize the widget frame" to "◻",
                     "DRAG INSIDE FRAME — move widget · DOUBLE-TAP — exit mask" to null
                 )
                 entries.forEach { (text, badge) ->
@@ -850,10 +846,12 @@ private fun BoxScope.MaskWidgetItem(
 
 }
 
+
 /**
- * Corner handles and the categorized tool palette for the selected widget.
+ * Corner handles and a movable photo-editor-style panel for the selected widget.
  * Rendered outside the scroll container: the widget frame may bleed past the screen
- * edges, while every handle and icon is clamped to remain visible on screen.
+ * edges, while handles and the panel stay on screen. The panel is draggable so it
+ * never has to hide the widget (treat the widget like a photo being edited).
  */
 @Composable
 private fun BoxScope.MaskSelectionOverlay(
@@ -866,7 +864,8 @@ private fun BoxScope.MaskSelectionOverlay(
     viewportHeightDp: Float,
     scrollYDp: Float,
     isRefreshing: Boolean,
-    actions: MaskWidgetActions
+    actions: MaskWidgetActions,
+    onClose: () -> Unit
 ) {
     val density = LocalDensity.current
     val zoom = widget.maskZoom.coerceIn(0.5f, 3f)
@@ -889,26 +888,10 @@ private fun BoxScope.MaskSelectionOverlay(
         val minH = 80f * dragZoom; val maxH = 1200f * dragZoom
         var nx = sx; var ny = sy; var nw = sw; var nh = sh
         when (corner) {
-            1 -> { // top-left: bottom-right corner stays pinned
-                nw = (sw - dx).coerceIn(minW, maxW)
-                nh = (sh - dy).coerceIn(minH, maxH)
-                nx = sx + sw - nw
-                ny = sy + sh - nh
-            }
-            2 -> { // top-right: bottom-left corner stays pinned
-                nw = (sw + dx).coerceIn(minW, maxW)
-                nh = (sh - dy).coerceIn(minH, maxH)
-                ny = sy + sh - nh
-            }
-            3 -> { // bottom-left: top-right corner stays pinned
-                nw = (sw - dx).coerceIn(minW, maxW)
-                nh = (sh + dy).coerceIn(minH, maxH)
-                nx = sx + sw - nw
-            }
-            else -> { // bottom-right: top-left corner stays pinned
-                nw = (sw + dx).coerceIn(minW, maxW)
-                nh = (sh + dy).coerceIn(minH, maxH)
-            }
+            1 -> { nw = (sw - dx).coerceIn(minW, maxW); nh = (sh - dy).coerceIn(minH, maxH); nx = sx + sw - nw; ny = sy + sh - nh }
+            2 -> { nw = (sw + dx).coerceIn(minW, maxW); nh = (sh - dy).coerceIn(minH, maxH); ny = sy + sh - nh }
+            3 -> { nw = (sw - dx).coerceIn(minW, maxW); nh = (sh + dy).coerceIn(minH, maxH); nx = sx + sw - nw }
+            else -> { nw = (sw + dx).coerceIn(minW, maxW); nh = (sh + dy).coerceIn(minH, maxH) }
         }
         return floatArrayOf(nx, ny, nw, nh)
     }
@@ -929,8 +912,6 @@ private fun BoxScope.MaskSelectionOverlay(
                     var accDy = 0f
                     detectDragGestures(
                         onDragStart = {
-                            // Capture raw frame without burn-in nudge so committed offsets
-                            // don't bake the nudge in (which causes post-release jump/drift).
                             val w = latestWidget
                             val df = latestDragFrame
                             dragZoom = latestZoom
@@ -950,7 +931,6 @@ private fun BoxScope.MaskSelectionOverlay(
                             val s = start
                             if (s != null && (accDx != 0f || accDy != 0f)) {
                                 val g = cornerGeometry(s, dragZoom, corner, accDx, accDy)
-                                // Keep local frame until prefs catch up to prevent snap-back.
                                 latestOnDragFrameChange(g)
                                 latestActions.onResize(g[0], g[1], g[2], g[3], dragZoom)
                             } else {
@@ -969,213 +949,191 @@ private fun BoxScope.MaskSelectionOverlay(
     cornerHandle(3, xVis, yVis + fh - handleDp)
     cornerHandle(4, xVis + fw - handleDp, yVis + fh - handleDp)
 
-    val paletteWidthDp = 196f
-    val paletteLeft = (xVis + fw - paletteWidthDp)
-        .coerceIn(6f, (viewportWidthDp - paletteWidthDp - 6f).coerceAtLeast(6f))
-    val placeAbove = yVis >= 150f
-    val panelHeightDp = 106f
-    val paletteTop = (if (placeAbove) yVis - panelHeightDp - 6f else yVis + fh + 6f)
-        .coerceIn(6f, (viewportHeightDp - panelHeightDp - 6f).coerceAtLeast(6f))
+    // Movable photo-editor panel. Default position is bottom; drag the handle anywhere
+    // so the panel never hides the widget being edited.
+    val panelW = (viewportWidthDp - 16f).coerceIn(280f, 390f)
+    val panelHApprox = 250f
+    var panelX by remember(widget.id) { mutableStateOf(((viewportWidthDp - panelW) / 2f).coerceIn(8f, (viewportWidthDp - panelW - 8f).coerceAtLeast(8f))) }
+    var panelY by remember(widget.id) { mutableStateOf((viewportHeightDp - panelHApprox - 10f).coerceIn(8f, (viewportHeightDp - 140f).coerceAtLeast(8f))) }
+    val clampedX = panelX.coerceIn(4f, (viewportWidthDp - panelW - 4f).coerceAtLeast(4f))
+    val clampedY = panelY.coerceIn(4f, (viewportHeightDp - 120f).coerceAtLeast(4f))
 
-    val paletteMaxW = (viewportWidthDp - 12f).coerceAtLeast(220f)
-    val clampedLeft = paletteLeft.coerceIn(6f, (viewportWidthDp - 220f).coerceAtLeast(6f))
-    Box(modifier = Modifier.offset { IntOffset(clampedLeft.dp.roundToPx(), paletteTop.dp.roundToPx()) }.widthIn(max = paletteMaxW.dp)) {
-        MaskToolPalette(
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(clampedX.dp.roundToPx(), clampedY.dp.roundToPx()) }
+            .width(panelW.dp)
+    ) {
+        MaskEditorPanel(
             widget = widget,
             zoom = zoom,
-            placeAbove = placeAbove,
             isRefreshing = isRefreshing,
-            actions = actions
+            actions = actions,
+            onClose = onClose,
+            onDragPanel = { dx, dy ->
+                panelX = (panelX + dx).coerceIn(4f, (viewportWidthDp - panelW - 4f).coerceAtLeast(4f))
+                panelY = (panelY + dy).coerceIn(4f, (viewportHeightDp - 120f).coerceAtLeast(4f))
+            }
         )
     }
 }
 
 @Composable
-private fun MaskToolPalette(
+private fun MaskEditorPanel(
     widget: MaskWidget,
     zoom: Float,
-    placeAbove: Boolean,
     isRefreshing: Boolean,
-    actions: MaskWidgetActions
+    actions: MaskWidgetActions,
+    onClose: () -> Unit,
+    onDragPanel: (dxDp: Float, dyDp: Float) -> Unit
 ) {
-    var openCategory by remember(widget.id) { mutableStateOf(0) } // 0 none, 1 zoom, 2 scale, 3 crop, 4 style, 5 text
-    val panelBg = Color(0xEE080C12)
+    val density = LocalDensity.current
+    var tab by remember(widget.id) { mutableStateOf(0) } // 0 Crop, 1 Adjust, 2 Style, 3 Text
+    val panelBg = Color(0xE6101620)
     val border = Color(0xFF4A90E2)
+    val tabs = listOf("Crop", "Adjust", "Style", "Text")
 
     @Composable
-    fun SmallBtn(label: String, active: Boolean = false, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    fun Chip(label: String, active: Boolean = false, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
         val b = when { danger -> Color(0xFFE53935); active -> Color(0xFF7CFFB2); else -> border }
         val bg = when { danger -> Color(0xCC3A1010); active -> Color(0xFF27405C); else -> Color(0xCC101018) }
         Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(bg)
-                .border(1.dp, b, RoundedCornerShape(8.dp))
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(bg).border(1.dp, b, RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp),
             contentAlignment = Alignment.Center
         ) { Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1) }
     }
 
-    val subPanel: (@Composable () -> Unit)? = when (openCategory) {
-        1 -> {
-            {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(6.dp)) {
-                    SmallBtn("Out") { actions.onZoomChange(1f / 1.1f) }
-                    SmallBtn("In") { actions.onZoomChange(1.1f) }
-                    SmallBtn("Reset", active = kotlin.math.abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
-                    Text("${(zoom * 100).roundToInt()}%", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                }
-            }
+    @Composable
+    fun ColorDot(color: Int, selected: Boolean, label: String, onClick: () -> Unit) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 2.dp)) {
+            Box(modifier = Modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(Color(color))
+                .border(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF7CFFB2) else Color(0xFF8899AA), RoundedCornerShape(12.dp)))
+            Text(label, color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall, fontSize = 9.sp)
         }
-        2 -> {
-            {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(6.dp)) {
-                    SmallBtn("Frame", active = !widget.scaleContent) { if (widget.scaleContent) actions.onToggleScaleContent() }
-                    SmallBtn("Content", active = widget.scaleContent) { if (!widget.scaleContent) actions.onToggleScaleContent() }
-                    SmallBtn("Reset", active = widget.scaleContent, onClick = actions.onResetScaleMode)
-                }
-            }
-        }
-        3 -> {
-            {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(8.dp)) {
-                    Text("Crop (exact frame)", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("X", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(14.dp))
-                        SmallBtn("-") { actions.onUpdate { it.copy(cropX = (it.cropX - 0.02f).coerceIn(0f, 1f - it.cropWidth)) } }
-                        SmallBtn("+") { actions.onUpdate { it.copy(cropX = (it.cropX + 0.02f).coerceIn(0f, 1f - it.cropWidth)) } }
-                        Text("Y", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        SmallBtn("-") { actions.onUpdate { it.copy(cropY = (it.cropY - 0.02f).coerceIn(0f, 1f - it.cropHeight)) } }
-                        SmallBtn("+") { actions.onUpdate { it.copy(cropY = (it.cropY + 0.02f).coerceIn(0f, 1f - it.cropHeight)) } }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("W", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(14.dp))
-                        SmallBtn("-") { actions.onUpdate { it.copy(cropWidth = (it.cropWidth - 0.02f).coerceIn(0.05f, 1f - it.cropX)) } }
-                        SmallBtn("+") { actions.onUpdate { it.copy(cropWidth = (it.cropWidth + 0.02f).coerceIn(0.05f, 1f - it.cropX)) } }
-                        Text("H", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        SmallBtn("-") { actions.onUpdate { it.copy(cropHeight = (it.cropHeight - 0.02f).coerceIn(0.05f, 1f - it.cropY)) } }
-                        SmallBtn("+") { actions.onUpdate { it.copy(cropHeight = (it.cropHeight + 0.02f).coerceIn(0.05f, 1f - it.cropY)) } }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SmallBtn("Full") { actions.onUpdate { it.copy(cropX = 0f, cropY = 0f, cropWidth = 1f, cropHeight = 1f) } }
-                        Text("x${(widget.cropX*100).roundToInt()} y${(widget.cropY*100).roundToInt()} w${(widget.cropWidth*100).roundToInt()} h${(widget.cropHeight*100).roundToInt()}%", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-        4 -> {
-            {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(8.dp)) {
-                    Text("Background", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SmallBtn("Original", active = widget.backgroundColorArgb == null && widget.backgroundMode == 0) { actions.onUpdate { it.copy(backgroundMode = 0, backgroundColorArgb = null) } }
-                        SmallBtn("Transparent", active = widget.backgroundColorArgb == 0) { actions.onUpdate { it.copy(backgroundColorArgb = 0) } }
-                        SmallBtn("Black", active = widget.backgroundColorArgb == 0xFF000000.toInt()) { actions.onUpdate { it.copy(backgroundColorArgb = 0xFF000000.toInt(), backgroundMode = 2) } }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SmallBtn("White", active = widget.backgroundColorArgb == 0xFFFFFFFF.toInt()) { actions.onUpdate { it.copy(backgroundColorArgb = 0xFFFFFFFF.toInt()) } }
-                        SmallBtn("Dark", active = widget.backgroundColorArgb == 0xFF1A1A1A.toInt()) { actions.onUpdate { it.copy(backgroundColorArgb = 0xFF1A1A1A.toInt()) } }
-                    }
-                    Text("Text color", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SmallBtn("White", active = widget.textColorArgb == 0xFFFFFFFF.toInt()) { actions.onUpdate { it.copy(textColorArgb = 0xFFFFFFFF.toInt(), forceWhiteText = true) } }
-                        SmallBtn("Black", active = widget.textColorArgb == 0xFF000000.toInt()) { actions.onUpdate { it.copy(textColorArgb = 0xFF000000.toInt(), forceWhiteText = false) } }
-                        SmallBtn("Cyan", active = widget.textColorArgb == 0xFF00E5FF.toInt()) { actions.onUpdate { it.copy(textColorArgb = 0xFF00E5FF.toInt(), forceWhiteText = false) } }
-                        SmallBtn("Original", active = widget.textColorArgb == null && !widget.forceWhiteText) { actions.onUpdate { it.copy(textColorArgb = null, forceWhiteText = false) } }
-                    }
-                }
-            }
-        }
-        5 -> {
-            {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(10.dp)).background(panelBg).border(1.dp, border, RoundedCornerShape(10.dp)).padding(8.dp)) {
-                    Text("Overlay text", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SmallBtn("Add 'Hello'") { actions.onUpdate { it.copy(overlayText = if (it.overlayText.isBlank()) "Hello" else it.overlayText) } }
-                        SmallBtn("Clear", danger = widget.overlayText.isNotBlank()) { actions.onUpdate { it.copy(overlayText = "") } }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SmallBtn("A-") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp - 2).coerceIn(8, 96)) } }
-                        SmallBtn("A+") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp + 2).coerceIn(8, 96)) } }
-                        SmallBtn("White", active = widget.overlayTextColorArgb == 0xFFFFFFFF.toInt()) { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFFFFFFFF.toInt()) } }
-                        SmallBtn("Black", active = widget.overlayTextColorArgb == 0xFF000000.toInt()) { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF000000.toInt()) } }
-                    }
-                    Text(if (widget.overlayText.isBlank()) "(no text)" else "Text: ${widget.overlayText}", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                }
-            }
-        }
-        else -> null
     }
 
-    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (placeAbove) subPanel?.invoke()
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            MaskToolButton(Icons.Filled.ZoomIn, "Zoom", active = openCategory == 1, onClick = { openCategory = if (openCategory == 1) 0 else 1 })
-            MaskToolButton(Icons.Filled.AspectRatio, "Scale", active = openCategory == 2, onClick = { openCategory = if (openCategory == 2) 0 else 2 })
-            MaskToolButton(Icons.Filled.CropFree, "Crop", active = openCategory == 3, onClick = { openCategory = if (openCategory == 3) 0 else 3 })
-            MaskToolButton(Icons.Filled.PhotoSizeSelectLarge, "Style", active = openCategory == 4, onClick = { openCategory = if (openCategory == 4) 0 else 4 })
-            SmallBtn("Text", active = openCategory == 5) { openCategory = if (openCategory == 5) 0 else 5 }
+    @Composable
+    fun EditorSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, valueText: String, onChange: (Float) -> Unit) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(52.dp))
+            Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range,
+                modifier = Modifier.weight(1f).height(32.dp))
+            Text(valueText, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(46.dp))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            MaskToolButton(Icons.Filled.Refresh, "Force reload widget", active = isRefreshing, enabled = !isRefreshing, loading = isRefreshing, onClick = actions.onRefresh)
-            SmallBtn("Undo", enabled = actions.canUndo, onClick = actions.onUndo)
-            SmallBtn("Reset") { actions.onUpdate { w -> w.copy(cropX=0f,cropY=0f,cropWidth=1f,cropHeight=1f,maskZoom=1f,scaleContent=true,backgroundMode=0,backgroundColorArgb=null,textColorArgb=null,forceWhiteText=false,overlayText="",overlayTextColorArgb=0xFFFFFFFF.toInt(),overlayTextSizeSp=20,previewZoom=1f,previewPanX=0f,previewPanY=0f) } }
-            MaskToolButton(Icons.Filled.Info, "Show tools guide", onClick = actions.onToggleHelp)
-            MaskToolButton(Icons.Filled.Close, "Remove widget", danger = true, onClick = actions.onRemove)
-        }
-        if (!placeAbove) subPanel?.invoke()
     }
-}
 
-@Composable
-private fun MaskToolButton(
-    icon: ImageVector?,
-    contentDescription: String,
-    label: String? = null,
-    active: Boolean = false,
-    danger: Boolean = false,
-    enabled: Boolean = true,
-    loading: Boolean = false,
-    onClick: () -> Unit
-) {
-    val border = when {
-        danger -> Color(0xFFE53935)
-        active -> Color(0xFF7CFFB2)
-        else -> Color(0xFF4A90E2)
-    }
-    val bg = when {
-        danger -> Color(0xCC3A1010)
-        active -> Color(0xFF4A90E2)
-        else -> Color(0xCC101018)
-    }
-    Column(
-        modifier = Modifier
-            .width(if (label == null) 36.dp else 56.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .border(1.dp, border, RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 2.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+    Card(
+        modifier = Modifier.fillMaxWidth().border(1.dp, border, RoundedCornerShape(16.dp)),
+        colors = CardDefaults.cardColors(containerColor = panelBg),
+        shape = RoundedCornerShape(16.dp)
     ) {
-        if (loading) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(16.dp)
-            )
-        } else if (icon != null) {
-            Icon(icon, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(16.dp))
-        }
-        if (label != null) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
+        Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF162233))
+                    .pointerInput(widget.id) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onDragPanel(with(density) { dragAmount.x.toDp().value }, with(density) { dragAmount.y.toDp().value })
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(":::", color = Color(0xFF7CFFB2), fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Photo editor", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                    Text("Drag bar to move panel", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                }
+                Chip("Done", active = true, onClick = onClose)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                tabs.forEachIndexed { i, name -> Chip(name, active = tab == i, onClick = { tab = i }) }
+            }
+
+            when (tab) {
+                0 -> {
+                    Text("Crop frame", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
+                    EditorSlider("Left", widget.cropX, 0f..0.95f, "%") { v -> actions.onUpdate { it.copy(cropX = v.coerceIn(0f, 1f - it.cropWidth)) } }
+                    EditorSlider("Top", widget.cropY, 0f..0.95f, "%") { v -> actions.onUpdate { it.copy(cropY = v.coerceIn(0f, 1f - it.cropHeight)) } }
+                    EditorSlider("Width", widget.cropWidth, 0.05f..1f, "%") { v ->
+                        val cw = v.coerceIn(0.05f, 1f); actions.onUpdate { it.copy(cropWidth = cw, cropX = it.cropX.coerceIn(0f, (1f - cw).coerceAtLeast(0f))) } }
+                    EditorSlider("Height", widget.cropHeight, 0.05f..1f, "%") { v ->
+                        val ch = v.coerceIn(0.05f, 1f); actions.onUpdate { it.copy(cropHeight = ch, cropY = it.cropY.coerceIn(0f, (1f - ch).coerceAtLeast(0f))) } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Chip("Full") { actions.onUpdate { it.copy(cropX = 0f, cropY = 0f, cropWidth = 1f, cropHeight = 1f) } }
+                        Chip("1:1") { actions.onUpdate { val s = minOf(it.cropWidth, it.cropHeight).coerceIn(0.1f, 1f); val cx = (it.cropX + (it.cropWidth - s) / 2f).coerceIn(0f, 1f - s); val cy = (it.cropY + (it.cropHeight - s) / 2f).coerceIn(0f, 1f - s); it.copy(cropX = cx, cropY = cy, cropWidth = s, cropHeight = s) } }
+                        Chip("16:9") { actions.onUpdate { var cw = it.cropWidth; var ch = (cw * 9f / 16f); if (ch > 1f) { ch = 1f; cw = (ch * 16f / 9f).coerceAtMost(1f) }; val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, 1f - cw); val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, 1f - ch); it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.05f)) } }
+                        Chip("4:3") { actions.onUpdate { var cw = it.cropWidth; var ch = (cw * 3f / 4f); if (ch > 1f) { ch = 1f; cw = (ch * 4f / 3f).coerceAtMost(1f) }; val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, 1f - cw); val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, 1f - ch); it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.05f)) } }
+                    }
+                }
+                1 -> {
+                    Text("Adjust size", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
+                    EditorSlider("Zoom", zoom, 0.5f..3f, "%") { v -> val factor = (v / zoom).coerceIn(0.5f, 2f); actions.onZoomChange(factor) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Chip("Zoom -") { actions.onZoomChange(1f / 1.1f) }
+                        Chip("Zoom +") { actions.onZoomChange(1.1f) }
+                        Chip("Reset zoom", active = kotlin.math.abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
+                    }
+                    Text("Scale mode", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Chip("Frame only", active = !widget.scaleContent) { if (widget.scaleContent) actions.onToggleScaleContent() }
+                        Chip("Scale content", active = widget.scaleContent) { if (!widget.scaleContent) actions.onToggleScaleContent() }
+                    }
+                }
+                2 -> {
+                    Text("Background", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Chip("Original", active = widget.backgroundColorArgb == null && widget.backgroundMode == 0) { actions.onUpdate { it.copy(backgroundMode = 0, backgroundColorArgb = null) } }
+                        ColorDot(0x00000000, selected = widget.backgroundColorArgb == 0, label = "Clear") { actions.onUpdate { it.copy(backgroundColorArgb = 0) } }
+                        ColorDot(0xFF000000.toInt(), selected = widget.backgroundColorArgb == 0xFF000000.toInt(), label = "Black") { actions.onUpdate { it.copy(backgroundColorArgb = 0xFF000000.toInt(), backgroundMode = 2) } }
+                        ColorDot(0xFFFFFFFF.toInt(), selected = widget.backgroundColorArgb == 0xFFFFFFFF.toInt(), label = "White") { actions.onUpdate { it.copy(backgroundColorArgb = 0xFFFFFFFF.toInt()) } }
+                        ColorDot(0xFF1A1A1A.toInt(), selected = widget.backgroundColorArgb == 0xFF1A1A1A.toInt(), label = "Dark") { actions.onUpdate { it.copy(backgroundColorArgb = 0xFF1A1A1A.toInt()) } }
+                    }
+                    Text("Text / icon tint", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Chip("Original", active = widget.textColorArgb == null && !widget.forceWhiteText) { actions.onUpdate { it.copy(textColorArgb = null, forceWhiteText = false) } }
+                        ColorDot(0xFFFFFFFF.toInt(), selected = widget.textColorArgb == 0xFFFFFFFF.toInt(), label = "White") { actions.onUpdate { it.copy(textColorArgb = 0xFFFFFFFF.toInt(), forceWhiteText = true) } }
+                        ColorDot(0xFF000000.toInt(), selected = widget.textColorArgb == 0xFF000000.toInt(), label = "Black") { actions.onUpdate { it.copy(textColorArgb = 0xFF000000.toInt(), forceWhiteText = false) } }
+                        ColorDot(0xFF00E5FF.toInt(), selected = widget.textColorArgb == 0xFF00E5FF.toInt(), label = "Cyan") { actions.onUpdate { it.copy(textColorArgb = 0xFF00E5FF.toInt(), forceWhiteText = false) } }
+                        ColorDot(0xFF7CFFB2.toInt(), selected = widget.textColorArgb == 0xFF7CFFB2.toInt(), label = "Green") { actions.onUpdate { it.copy(textColorArgb = 0xFF7CFFB2.toInt(), forceWhiteText = false) } }
+                    }
+                }
+                3 -> {
+                    Text("Overlay text", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
+                    OutlinedTextField(
+                        value = widget.overlayText,
+                        onValueChange = { v -> actions.onUpdate { it.copy(overlayText = v.take(60)) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("Type text...") },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.White)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Chip("A-") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp - 2).coerceIn(8, 96)) } }
+                        Text("sp", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Chip("A+") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp + 2).coerceIn(8, 96)) } }
+                        Chip("Clear", danger = widget.overlayText.isNotBlank()) { actions.onUpdate { it.copy(overlayText = "") } }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Color", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
+                        ColorDot(0xFFFFFFFF.toInt(), selected = widget.overlayTextColorArgb == 0xFFFFFFFF.toInt(), label = "White") { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFFFFFFFF.toInt()) } }
+                        ColorDot(0xFF000000.toInt(), selected = widget.overlayTextColorArgb == 0xFF000000.toInt(), label = "Black") { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF000000.toInt()) } }
+                        ColorDot(0xFF7CFFB2.toInt(), selected = widget.overlayTextColorArgb == 0xFF7CFFB2.toInt(), label = "Green") { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF7CFFB2.toInt()) } }
+                        ColorDot(0xFF00E5FF.toInt(), selected = widget.overlayTextColorArgb == 0xFF00E5FF.toInt(), label = "Cyan") { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF00E5FF.toInt()) } }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Chip("Undo", enabled = actions.canUndo, onClick = actions.onUndo)
+                Chip("Reset") { actions.onUpdate { w -> w.copy(cropX=0f,cropY=0f,cropWidth=1f,cropHeight=1f,maskZoom=1f,scaleContent=true,backgroundMode=0,backgroundColorArgb=null,textColorArgb=null,forceWhiteText=false,overlayText="",overlayTextColorArgb=0xFFFFFFFF.toInt(),overlayTextSizeSp=20,previewZoom=1f,previewPanX=0f,previewPanY=0f) } }
+                Spacer(Modifier.weight(1f))
+                Chip("Help", onClick = actions.onToggleHelp)
+                if (isRefreshing) { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) } else { Chip("Refresh", onClick = actions.onRefresh) }
+                Chip("Remove", danger = true, onClick = actions.onRemove)
+            }
         }
     }
 }
