@@ -1,11 +1,13 @@
 # PROGRESS
 
-## v38 Crash Fix — crop coerceIn empty range (2026-12-26) — IN PROGRESS
+## v38 Crash Fix — crop coerceIn empty range (2026-12-26) — CI GREEN + DEVICE VERIFIED (LATEST)
 - Device connected via adb (`R58R33CWNZB`, SM_A525F) had v37 installed (`versionCode=37`, `1.23-editor-bugfixes`) and crashed in `MaskActivity`.
 - Logcat root cause (`2026-12-26 01:04:46.913`, PID 32505): `java.lang.IllegalArgumentException: Cannot coerce value to an empty range: maximum 0.01999998 is less than minimum 0.02` at `WidgetRenderMath.kt:46` (`computeWidgetTransform`), called from `MaskActivity.kt:709` (`MaskWidgetItem`). When `cropX` reaches `0.98f`, float arithmetic gives `1f - 0.98f = 0.01999998f < 0.02f`, so `cropW.coerceIn(0.02f, 1f - cx)` throws on recomposition.
 - Fix: in `WidgetRenderMath.kt` clamp width/height first (`0.02f..1f`), then position against `(1f - cw).coerceAtLeast(0f)`. Hardened all `minCrop..(1f - pos)` coercions in `SetupScreen.kt` with `.coerceAtLeast(minCrop)`.
 - Bumped `versionCode 38`, `versionName 1.24-crash-fix`.
-- Pending: push, CI green, verify signing cert, download local APK, on-device verification.
+- CI run **#208** (`51875451402`) green on `c61c945a1caec6c4894824a7beff6ebaee483e82`; APK signing cert `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b` (identical to v35/v36/v37, updateable).
+- Local APK: `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.24-crash-fix-v38-run208.apk` (SHA256 `30E84E156FAA2D9FC5D503639BD35065545A867243DFFAA881FA3C51468F3265`, size 16620608).
+- **Device-verified via adb** (`R58R33CWNZB`, SM_A525F): installed over v37 (`adb install -r` success), launched Setup → entered Display/Mask mode → long-pressed widget to open editor panel; no `FATAL EXCEPTION` in logcat. Confirmed persisted prefs contained the crash trigger (`appWidgetId 189`, `cropX 0.9800000190734863`, `cropWidth 0.019999999552965164`), which previously threw at `WidgetRenderMath.kt:46`.
 
 ## v37 Editor Bug Fixes (2026-12-26) — CI GREEN (PREVIOUS)
 - CI run **#206** (`51874260484`) green on `133b841` (`v37: fix CI compile errors (animateDpAsState import, Float nudge, host context)`); first attempt #205 (`ff42992`) failed on 3 compile errors (wrong `animateDpAsState` import, `0` vs `0f` in `activeFrame`, `MaskAppWidgetHost` missing explicit `context` param), all fixed in #206.
