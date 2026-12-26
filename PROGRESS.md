@@ -1,14 +1,16 @@
 # PROGRESS
 
-## v39/v40 Crop Sliders Left/Top vs Width/Height (2026-12-26) — IN PROGRESS
+## v39/v40 Crop Sliders Left/Top vs Width/Height (2026-12-26) — CI GREEN + DEVICE CHECKED (LATEST)
 - User report: "the crop slides left and width do the same thing, and the top and height do the same thing !"
 - Root cause: in `Frame only` (`scaleContent=false`, the default for most widgets), `computeWidgetTransform` used a fixed scale `nativeScaleCap` regardless of `cropW`/`cropH`, so both Left (`cropX`) and Width (`cropWidth`) only shifted `translationX` (Width at half sensitivity) — neither zoomed. Same for Top/Height on Y. Also Left/Top sliders had hardcoded `0..0.98` range even when cropWidth > 0.02, causing thumb snap-back/clamping.
 - Fix:
   - `WidgetRenderMath.kt`: `nativeSizeOnly -> nativeScaleCap / ((cw + ch) / 2f)` so changing *either* crop width or height always changes magnification uniformly (distinct zoom vs pan), while full crop keeps native size and frame resize still doesn't resize text/icons. (`max(cw, ch)` in v39 was insufficient when the other dimension was smaller, so v40 switched to arithmetic mean.) All renderers share `computeWidgetTransform` (mask, live preview, visual crop editor, overlay).
   - `MaskActivity.kt` Crop tab: Left/Top use dynamic range `0..(1 - cropWidth/Height)`; Width/Height resize around the crop center so they zoom symmetrically instead of sliding the origin.
   - `SetupScreen.kt`: `minCrop 0.1 → 0.02` in both dialogs, dynamic Origin slider ranges, centered width/height resize (full parity with mask editor).
-  - `app/build.gradle.kts`: `versionCode 39`, `versionName 1.25-crop-sliders`.
-- Pending: push, CI green, verify cert, download local APK, device check via adb.
+  - `app/build.gradle.kts`: `versionCode 40`, `versionName 1.26-crop-sliders` (v39 / run #210 was intermediate `max(cw, ch)` version, superseded by v40).
+- CI run **#211** (`51877207649`) green on `05dfcd9`; signing cert `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b` (unchanged).
+- Local APK: `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.26-crop-sliders-v40-run211.apk` (SHA256 `9E45312020E11297547E79B6BA4B43AAF7086EB9E2701842F17FF5069D0017A5`, size 16620604).
+- Device checked via adb (`R58R33CWNZB`): installed over v38/v39, entered mask and opened editor panel with the `cropX≈0.98 / cropWidth≈0.02` widget; no crash in logcat. Visual slider confirmation by user pending.
 
 ## v38 Crash Fix — crop coerceIn empty range (2026-12-26) — CI GREEN + DEVICE VERIFIED (PREVIOUS)
 - Device connected via adb (`R58R33CWNZB`, SM_A525F) had v37 installed (`versionCode=37`, `1.23-editor-bugfixes`) and crashed in `MaskActivity`.
