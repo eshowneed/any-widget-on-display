@@ -670,3 +670,13 @@ User (on device, v27):
   - `SetupScreen.kt`: preview applies custom bg/text colors too.
   - `app/build.gradle.kts`: bumped to `versionCode 34` / `1.20-mask-editor-panel`.
 - Status: user asked to push/build and test (phone `R58R33CWNZB` connected). Push/CI/APK install/verification in progress now; do not claim fixed until on-device check.
+
+## In progress (2026-12-27) - v43 / 1.29-card-preview-controls
+- User request: remove the settings icon button and the whole "Widget control" / visual crop settings dialog from widget cards (do NOT touch the mask editor panel), keep Eye/Reset/Delete buttons, make the widget-card preview show the exact thing shown in the mask, add an icon button to jump to that widget in the mask, and add an icon button to toggle preview between "mask view" and "original widget (before edits)".
+- Local source changes (NOT built/pushed yet):
+  - `SetupScreen.kt`: removed settings button, `showSettingsDialog`/`showCropDialog`, `WidgetSettingsDialog`, `WidgetCropStylingDialog`, `ResizeModeChip`, `LabeledSlider`; removed card `interactive` pinch-zoom/info button so card preview stays exact. Kept Eye / Reset (refresh) / Delete and added "Open in mask" (`OpenInFull`) + "Original/Mask view" (`Image`/`CropFree`) icon buttons plus a small MASK VIEW / ORIGINAL badge.
+  - `WidgetPreview(showAsMask = true)` mirrors MaskActivity transform: `widget.displayFrameSize()` + `computeWidgetTransform(..., scaleContent = widget.scaleContent, nativeScaleCap = widget.maskZoom)` then fits that frame uniformly into the preview box; applies widget style + overlay text. `showAsMask = false` shows the full unstyled original widget (with optional cyan crop outline).
+  - `MainActivity.kt`: `onEnterMask(focusWidgetId: Long?)` passes `MaskActivity.EXTRA_FOCUS_WIDGET_ID`.
+  - `MaskActivity.kt`: added only `EXTRA_FOCUS_WIDGET_ID` handling to scroll to that widget on entry (no changes to mask editor panel/settings, no selection/edit-mode auto-open).
+  - `app/build.gradle.kts`: `versionCode = 43`, `versionName = "1.29-card-preview-controls"`.
+- Pending: push to `origin main`, CI green, download artifact into `latest-apk/`, report exact local APK path, optional on-device verification.

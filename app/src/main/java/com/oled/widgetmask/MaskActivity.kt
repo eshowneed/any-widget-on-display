@@ -118,6 +118,10 @@ class MaskActivity : ComponentActivity() {
     @Volatile private var lockOnExitEnabled: Boolean = false
     @Volatile private var lockRequested: Boolean = false
 
+    companion object {
+        const val EXTRA_FOCUS_WIDGET_ID = "focus_widget_id"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keep the display awake while the mask is open (glanceable/prayer-time use case).
@@ -125,6 +129,8 @@ class MaskActivity : ComponentActivity() {
         hideSystemBars()
         hostManager = (application as OledWidgetMaskApp).hostManager
 
+        val focusWidgetId = intent?.getLongExtra(EXTRA_FOCUS_WIDGET_ID, Long.MIN_VALUE)
+            ?.takeIf { it != Long.MIN_VALUE }
         setContent {
             OledWidgetMaskTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
@@ -132,7 +138,8 @@ class MaskActivity : ComponentActivity() {
                         hostManager = hostManager,
                         onExit = { finish() },
                         onExitAndLock = { lockAndFinish(showToastIfUnavailable = true) },
-                        onLockOnExitChanged = { lockOnExitEnabled = it }
+                        onLockOnExitChanged = { lockOnExitEnabled = it },
+                        focusWidgetId = focusWidgetId
                     )
                 }
             }
@@ -228,7 +235,8 @@ private fun MaskScreen(
     hostManager: WidgetHostManager,
     onExit: () -> Unit,
     onExitAndLock: () -> Unit,
-    onLockOnExitChanged: (Boolean) -> Unit
+    onLockOnExitChanged: (Boolean) -> Unit,
+    focusWidgetId: Long? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -441,18 +449,29 @@ private fun MaskScreen(
 
     val scrollState = rememberScrollState()
     var restoredScroll by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
     // Restore ONCE after prefs emit AND the widget canvas has been measured for target.
     // Keying on (p != null) prevents burn-in/widget edits from re-running restore.
-    LaunchedEffect(p != null) {
+    LaunchedEffect(p != null, focusWidgetId) {
         val pref = p ?: return@LaunchedEffect
         if (restoredScroll) return@LaunchedEffect
-        val target = pref.maskScrollY
-        if (target > 0) {
+        val focus = focusWidgetId?.let { id -> pref.widgets.firstOrNull { it.id == id } }
+        if (focus != null) {
+            // Only scroll to the requested widget; do not open/alter the mask editor panel.
+            val target = with(density) { (focus.offsetYDp.dp.toPx() - 80.dp.toPx()).roundToInt().coerceAtLeast(0) }
             withTimeoutOrNull(1000L) {
                 snapshotFlow { scrollState.maxValue }.first { it >= target }
             }
+            scrollState.scrollTo(target.coerceIn(0, scrollState.maxValue))
+        } else {
+            val target = pref.maskScrollY
+            if (target > 0) {
+                withTimeoutOrNull(1000L) {
+                    snapshotFlow { scrollState.maxValue }.first { it >= target }
+                }
+            }
+            scrollState.scrollTo(target.coerceIn(0, scrollState.maxValue))
         }
-        scrollState.scrollTo(target.coerceIn(0, scrollState.maxValue))
         restoredScroll = true
     }
     // Persist scroll position only AFTER initial restore completes so startup never overwrites saved Y with 0.

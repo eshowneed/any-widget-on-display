@@ -1,4 +1,4 @@
-﻿package com.oled.widgetmask
+package com.oled.widgetmask
 
 import android.content.Intent
 import android.os.Bundle
@@ -19,7 +19,11 @@ class MainActivity : ComponentActivity() {
             OledWidgetMaskTheme {
                 SetupScreen(
                     hostManager = hostManager,
-                    onEnterMask = { startActivity(Intent(this, MaskActivity::class.java)) }
+                    onEnterMask = { focusWidgetId ->
+                        val intent = Intent(this, MaskActivity::class.java)
+                        if (focusWidgetId != null) intent.putExtra(MaskActivity.EXTRA_FOCUS_WIDGET_ID, focusWidgetId)
+                        startActivity(intent)
+                    }
                 )
             }
         }
