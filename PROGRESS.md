@@ -680,3 +680,9 @@ User (on device, v27):
   - `MaskActivity.kt`: added only `EXTRA_FOCUS_WIDGET_ID` handling to scroll to that widget on entry (no changes to mask editor panel/settings, no selection/edit-mode auto-open).
   - `app/build.gradle.kts`: `versionCode = 43`, `versionName = "1.29-card-preview-controls"`.
 - Pending: push to `origin main`, CI green, download artifact into `latest-apk/`, report exact local APK path, optional on-device verification.
+
+### v43 Build GREEN + local APK (2026-12-27)
+- Pushed commits `83bca11` (feature) and `31b7f81` (restore `Slider` import needed by Display & Power pixel-skip slider; first CI run #217 failed on that single unresolved reference).
+- CI `Build Debug APK` run **#218** (ID `52162862616`, head `31b7f81`) **SUCCESS** incl. signing verification; cert SHA-256 `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b` (unchanged from v27+). Artifact `oled-widget-mask-debug-apk` id `17997136537`, digest `sha256:9239eee802ee81eb58b8706237ae88a727b3ba48bbfa4aa763e51a6e29cf9d78`.
+- **Local APK (give to user for testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.29-card-preview-controls-v43-run218.apk` (16,571,460 bytes, SHA256 `AF06FAB6F43F6313982782F56D57F8282AD263C6745B8B20E593E3B66BA7DED8`). Copy also at `latest-apk\app-debug.apk`.
+- Pending: on-device verification of card preview exactness, MASK VIEW/ORIGINAL toggle, jump-to-widget-in-mask, and untouched mask panel.
