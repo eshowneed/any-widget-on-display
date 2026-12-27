@@ -1067,29 +1067,47 @@ private fun WidgetPreview(
                 val dispH = frameH * fit
                 val offX = (boxW - dispW) / 2f
                 val offY = (boxH - dispH) / 2f
+                val radiusDp = (widget.cornerRadiusDp.coerceIn(0f, 48f) * fit)
                 Box(
                     modifier = Modifier
                         .offset(offX.dp, offY.dp)
                         .size(dispW.dp, dispH.dp)
-                        .clipToBounds(),
+                        .graphicsLayer {
+                            alpha = widget.opacity.coerceIn(0.1f, 1f)
+                            rotationZ = widget.rotationDeg.coerceIn(-180f, 180f)
+                        }
+                        .then(
+                            if (radiusDp > 0f) Modifier.clip(RoundedCornerShape(radiusDp.dp))
+                            else Modifier.clipToBounds()
+                        ),
                     contentAlignment = Alignment.TopStart
                 ) {
-                    WidgetHostSurface(
-                        hostManager = hostManager,
-                        hostView = hostView,
-                        // requiredSize ignores the smaller parent constraints, so the host
-                        // view always lays out at its true native size (no double shrink).
+                    Box(
                         modifier = Modifier
-                            .requiredSize(baseW.dp, baseH.dp)
+                            .fillMaxSize()
                             .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0f)
-                                scaleX = maskT.scaleX * fit
-                                scaleY = maskT.scaleY * fit
-                                translationX = maskT.translationXDp * fit * pxPerDp
-                                translationY = maskT.translationYDp * fit * pxPerDp
+                                scaleX = if (widget.flipX) -1f else 1f
+                                scaleY = if (widget.flipY) -1f else 1f
                             },
-                        onUpdate = styleHostView
-                    )
+                        contentAlignment = Alignment.TopStart
+                    ) {
+                        WidgetHostSurface(
+                            hostManager = hostManager,
+                            hostView = hostView,
+                            // requiredSize ignores the smaller parent constraints, so the host
+                            // view always lays out at its true native size (no double shrink).
+                            modifier = Modifier
+                                .requiredSize(baseW.dp, baseH.dp)
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(0f, 0f)
+                                    scaleX = maskT.scaleX * fit
+                                    scaleY = maskT.scaleY * fit
+                                    translationX = maskT.translationXDp * fit * pxPerDp
+                                    translationY = maskT.translationYDp * fit * pxPerDp
+                                },
+                            onUpdate = styleHostView
+                        )
+                    }
                 }
                 if (widget.overlayText.isNotBlank()) {
                     Box(

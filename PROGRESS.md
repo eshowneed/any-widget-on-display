@@ -1,6 +1,21 @@
 # PROGRESS
 
-## v42 Shared host-view ownership fix (2026-12-27) — CI GREEN + APK READY (LATEST)
+## v45 Photo Editor Panel UX + Transform/Look Controls (2026-12-27) — PUSHING TO CI
+- User request: improve the mask editor panel to be more user-friendly (with icons) and provide more photo-editor-style control over the widget.
+- Changes:
+  - `widget/MaskPrefs.kt`: added backward-compatible photo-editor fields on `MaskWidget` (parsed/encoded in JSON with defaults preserving existing widgets): `opacity` (0.1..1, default 1f), `rotationDeg` (-180..180, default 0f), `flipX`/`flipY` (default false), `cornerRadiusDp` (0..48, default 0f).
+  - `MaskActivity.kt`:
+    - `MaskWidgetItem` renders `opacity` (`alpha`), `rotationDeg` (`rotationZ`), `cornerRadiusDp` (`RoundedCornerShape` clip + matching border), and `flipX`/`flipY` on the inner host-view wrapper (so overlay caption text is never mirrored). Drag deltas are rotated back to screen coordinates when `rotationDeg != 0f` so moving a rotated widget always tracks the finger.
+    - Redesigned `MaskEditorPanel`: draggable header with `DragIndicator`, live dimensions/zoom/opacity readout, **collapse/expand chevron** to peek at the widget without closing, and `Done` pill with check icon.
+    - 4 icon+label tabs: **Crop** (icon aspect presets `Full`/`1:1`/`16:9`/`4:3` + icon sliders), **Transform** (Zoom slider + `-`/`100%`/`+` + `Frame`/`Content` scale chips + Rotate slider + `-90°`/`0°`/`+90°` + `Flip H`/`Flip V` + viewport `Center H`/`Center V` align), **Look** (Opacity & Corner Radius sliders + Background & richer Text/Icon tint swatches with checkmark/clear icons), **Text** (iconized `OutlinedTextField` with inline clear, Size slider, `Center`/`Clear` chips, richer color dots).
+    - Bottom icon action bar: `Undo`, `Reset` (resets new fields too), `Help`, `Refresh` (spinner while refreshing), `Remove`.
+    - Updated `MaskToolLegend` copy.
+  - `overlay/MaskOverlayService.kt` & `SetupScreen.kt`: applied `opacity`, `rotationDeg`, `flipX`/`flipY`, and `cornerRadiusDp` for rendering parity.
+  - `app/build.gradle.kts`: `versionCode 45`, `versionName 1.31-photo-editor-ux`.
+  - Zero extra battery drain (static GPU `graphicsLayer` properties only; `opacity` dimming can save OLED power).
+- Status: syncing to temp git clone and pushing to `main` for CI build.
+
+## v42 Shared host-view ownership fix (2026-12-27) — CI GREEN + APK READY (PREVIOUS)
 - User report after v41: "now the issue is fixed when the pixel skip is active, but when it is deactivated the issue is there somtimes while scrolling the widgets flashes or disappears".
 - Root cause (real, independent of pixel skip): `AppWidgetHost` keeps one shared `AppWidgetHostView` per `appWidgetId`, and `WidgetHostSurface` decided ownership by "whichever surface last ran `update` wins". `MainActivity`'s `SetupScreen` stays composed behind `MaskActivity` and subscribes to the same `MaskPrefsRepo.flow`. Every scroll wrote `mask_scroll_y` to DataStore (one write per scroll frame), which recomposed the background `SetupScreen` previews; their `WidgetHostSurface.update` promoted those stopped-activity containers to active and called `reattachHostView`, **stealing the shared host view out of the mask**. MaskActivity later recomposed and stole it back → flash / vanish / return "after a while or if I scroll". Pixel skip on changed frame timing enough to hide the race, not fix it.
 - Fix:
@@ -686,3 +701,22 @@ User (on device, v27):
 - CI `Build Debug APK` run **#218** (ID `52162862616`, head `31b7f81`) **SUCCESS** incl. signing verification; cert SHA-256 `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b` (unchanged from v27+). Artifact `oled-widget-mask-debug-apk` id `17997136537`, digest `sha256:9239eee802ee81eb58b8706237ae88a727b3ba48bbfa4aa763e51a6e29cf9d78`.
 - **Local APK (give to user for testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.29-card-preview-controls-v43-run218.apk` (16,571,460 bytes, SHA256 `AF06FAB6F43F6313982782F56D57F8282AD263C6745B8B20E593E3B66BA7DED8`). Copy also at `latest-apk\app-debug.apk`.
 - Pending: on-device verification of card preview exactness, MASK VIEW/ORIGINAL toggle, jump-to-widget-in-mask, and untouched mask panel.
+
+## In progress (2026-12-27) - v44 card preview centering + focus selection
+- User report on v43: (1) card preview widget is not centered in either MASK VIEW or ORIGINAL and does not show the whole view; (2) the card's 'Open in mask' button scrolls to the widget but does not select it (no blue frame), so the user cannot tell which widget it is among others.
+- Root cause found for (1): WidgetPreview still applied persisted previewZoom/previewPanX/Y (stale values up to 3.19x from older interactive-preview versions) even though card previews are non-interactive (interactive = false). That zooms/pans both MASK VIEW and ORIGINAL into an off-center sliver. Also, mask view did not clip content to the mask frame like MaskActivity does.
+- Plan: make WidgetPreview always use whole-content contain fit with zoom=1/pan=0 for cards; wrap mask-view host in a frame-sized clipped Box for exact mask parity; center both modes. For (2): on EXTRA_FOCUS_WIDGET_ID entry, select the visible focus widget and enter edit mode so the blue selection frame + corner handles identify it.
+
+Implemented locally (v44 / 1.30-centered-preview-focus, NOT yet built/pushed):
+- SetupScreen.WidgetPreview: removed stale persisted previewZoom/previewPanX/Y (and dead interactive zoom/pan code) from card previews; MASK VIEW fits the whole displayFrameSize frame uniformly centered and clips the host to that frame for exact parity with MaskActivity; ORIGINAL fits the whole unstyled widget uniformly centered in the box, with crop outline when toggled.
+- MaskActivity.MaskScreen: EXTRA_FOCUS_WIDGET_ID now selects the visible focus widget and enters edit mode (blue frame + corner handles + photo editor panel) after scroll restore; cleanup LaunchedEffect guarded on prefs emission so initial empty prefs cannot clear focus selection.
+- Bumped versionCode=44, versionName=1.30-centered-preview-focus.
+- Pending: copy to awod-build clone, push to origin main, CI green, download artifact to latest-apk/, report exact local APK path.
+
+
+### v44 Build GREEN + local APK (2026-12-27)
+- Pushed commit dad0377 to origin main (3 files: SetupScreen.kt, MaskActivity.kt, app/build.gradle.kts).
+- CI Build Debug APK run **#220** (ID 52167610528, head dad0377) **SUCCESS** incl. signing verification. Artifact oled-widget-mask-debug-apk id 17998732485, digest sha256:d8a02f99a43ff515e5ae6f5a0f0948ea4361fcb70bf681b65be8d46850ba6551.
+- **Local APK (give to user for testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.30-centered-preview-focus-v44-run220.apk` (16,571,460 bytes, SHA256 2AA4117F4A8EDCC4EC7D4EF11254536FFFFFBA6D60555338F1D271ECD71E7078). Copy also at latest-apk\app-debug.apk.
+- Device R58R33CWNZB connected: db install -r over v43 succeeded (signing cert unchanged), MainActivity launched, no AndroidRuntime crashes in logcat. Visual on-device confirmation of centered whole-view MASK VIEW/ORIGINAL previews and blue selected frame on 'Open in mask' still pending user check (agent cannot view screenshot images).
+

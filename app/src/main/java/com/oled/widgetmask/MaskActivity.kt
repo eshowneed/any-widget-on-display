@@ -36,23 +36,57 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AlignHorizontalCenter
+import androidx.compose.material.icons.filled.AlignVerticalCenter
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.BorderLeft
+import androidx.compose.material.icons.filled.BorderTop
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Crop169
 import androidx.compose.material.icons.filled.CropFree
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
+import androidx.compose.material.icons.filled.CropLandscape
+import androidx.compose.material.icons.filled.CropSquare
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Opacity
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.RotateLeft
+import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.RoundedCorner
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,6 +111,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -105,8 +140,10 @@ import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 // Generous bounds so widgets can be moved well past the screen edges in either
 // direction (including downward); the scroll canvas grows to follow offsetYDp.
@@ -674,14 +711,14 @@ private fun BoxScope.MaskToolLegend(onDismiss: () -> Unit) {
                 Text("Tap anywhere outside to close.", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9AA7B8))
                 Spacer(Modifier.height(12.dp))
                 val entries = listOf(
-                    "PHOTO EDITOR PANEL — Crop / Adjust / Style / Text tabs for the selected widget" to null,
-                    "  Drag the '::: Photo editor' bar to move the panel anywhere" to ":::",
-                    "  Done — close the panel and lock the widget" to "Done",
+                    "Drag the header bar to move the editor panel anywhere" to ":::",
+                    "Collapse / Expand arrow — fold the panel to peek at the widget" to "⌄",
+                    "Done — close the panel and lock the widget" to "✓",
                     "CROP — Left/Top/Width/Height sliders + Full, 1:1, 16:9, 4:3 presets" to "Crop",
-                    "ADJUST — zoom slider, Frame/Content scale mode" to "Adjust",
-                    "STYLE — background & text color swatches" to "Style",
-                    "TEXT — caption text, size and color; drag the text on the widget to move it" to "Text",
-                    "REFRESH / UNDO / RESET / REMOVE — bottom action row" to null,
+                    "TRANSFORM — zoom, Frame/Content scale, rotate, flip H/V & center align" to "Xfrm",
+                    "LOOK — opacity, rounded corners, background & text/icon tint" to "Look",
+                    "TEXT — caption text, size slider, color; drag caption on widget to move" to "Text",
+                    "Bottom bar — Undo, Reset, Help, Refresh, Remove" to null,
                     "CORNER SQUARES — drag any corner to resize the widget frame" to "◻",
                     "DRAG INSIDE FRAME — move widget · DOUBLE-TAP — exit mask" to null
                 )
@@ -775,63 +812,85 @@ private fun BoxScope.MaskWidgetItem(
 
     // Frame = the user-controlled window on the mask. The transform maps the selected
     // crop region (or full widget) into this exact frame, so editor selection == mask/preview.
+    val radiusDp = widget.cornerRadiusDp.coerceIn(0f, 48f)
+    val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
     Box(
         modifier = Modifier
             .align(Alignment.TopStart)
             .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
             .size(frameWidthDp.dp, frameHeightDp.dp)
+            .graphicsLayer {
+                alpha = widget.opacity.coerceIn(0.1f, 1f)
+                rotationZ = rotDeg
+            }
             .then(
-                if (selected) Modifier.border(2.dp, Color(0xFF4A90E2), RoundedCornerShape(4.dp))
+                if (selected) Modifier.border(2.dp, Color(0xFF4A90E2), RoundedCornerShape(radiusDp.coerceAtLeast(4f).dp))
                 else Modifier
             )
-            .clipToBounds(),
+            .then(
+                if (radiusDp > 0f) Modifier.clip(RoundedCornerShape(radiusDp.dp))
+                else Modifier.clipToBounds()
+            ),
         contentAlignment = Alignment.TopStart
     ) {
-        WidgetHostSurface(
-            hostManager = hostManager,
-            hostView = hostView,
-            surfacePriority = WidgetHostManager.SURFACE_PRIORITY_MASK,
-            // Same uniform transform as Widget Control live preview and the visual crop editor.
-            // requiredSize ignores the smaller frame constraints so the host view always
-            // lays out at its true native size (no double-shrink of widget content).
+        Box(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .requiredSize(baseWidth.dp, baseHeight.dp)
+                .fillMaxSize()
                 .graphicsLayer {
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    scaleX = transform.scaleX
-                    scaleY = transform.scaleY
-                    // RenderNode matrix = Translate * Scale(about pivot 0,0); translation
-                    // is additive in parent coordinates, not multiplied by scale.
-                    translationX = transform.translationXDp * pxPerDp
-                    translationY = transform.translationYDp * pxPerDp
+                    scaleX = if (widget.flipX) -1f else 1f
+                    scaleY = if (widget.flipY) -1f else 1f
                 },
-            onUpdate = { view ->
-                hostManager.applyWidgetStyle(
-                    view,
-                    widget.backgroundMode,
-                    widget.forceWhiteText,
-                    widget.backgroundColorArgb,
-                    widget.textColorArgb
-                )
-                view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                // Prevent widget PendingIntent clicks from leaving the mask.
-                view.isClickable = false
-                view.isLongClickable = false
-                view.isFocusable = false
-                view.isFocusableInTouchMode = false
-            }
-        )
+            contentAlignment = Alignment.TopStart
+        ) {
+            WidgetHostSurface(
+                hostManager = hostManager,
+                hostView = hostView,
+                surfacePriority = WidgetHostManager.SURFACE_PRIORITY_MASK,
+                // Same uniform transform as Widget Control live preview and the visual crop editor.
+                // requiredSize ignores the smaller frame constraints so the host view always
+                // lays out at its true native size (no double-shrink of widget content).
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .requiredSize(baseWidth.dp, baseHeight.dp)
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = transform.scaleX
+                        scaleY = transform.scaleY
+                        // RenderNode matrix = Translate * Scale(about pivot 0,0); translation
+                        // is additive in parent coordinates, not multiplied by scale.
+                        translationX = transform.translationXDp * pxPerDp
+                        translationY = transform.translationYDp * pxPerDp
+                    },
+                onUpdate = { view ->
+                    hostManager.applyWidgetStyle(
+                        view,
+                        widget.backgroundMode,
+                        widget.forceWhiteText,
+                        widget.backgroundColorArgb,
+                        widget.textColorArgb
+                    )
+                    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    // Prevent widget PendingIntent clicks from leaving the mask.
+                    view.isClickable = false
+                    view.isLongClickable = false
+                    view.isFocusable = false
+                    view.isFocusableInTouchMode = false
+                }
+            )
+        }
 
         if (editMode) {
             if (selected) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(widget.id) {
+                        .pointerInput(widget.id, rotDeg) {
                             var start: FloatArray? = null
                             var accDx = 0f
                             var accDy = 0f
+                            val rad = Math.toRadians(rotDeg.toDouble())
+                            val cosR = cos(rad).toFloat()
+                            val sinR = sin(rad).toFloat()
                             detectDragGestures(
                                 onDragStart = {
                                     // Baseline must ignore burn-in nudge; nudge is applied at render
@@ -842,8 +901,12 @@ private fun BoxScope.MaskWidgetItem(
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    accDx += with(density) { dragAmount.x.toDp().value }
-                                    accDy += with(density) { dragAmount.y.toDp().value }
+                                    val lx = with(density) { dragAmount.x.toDp().value }
+                                    val ly = with(density) { dragAmount.y.toDp().value }
+                                    // Map rotated local drag back to screen/world coordinates so
+                                    // moving a rotated widget always tracks the finger.
+                                    accDx += lx * cosR - ly * sinR
+                                    accDy += lx * sinR + ly * cosR
                                     val s = start ?: return@detectDragGestures
                                     onDragFrameChange(floatArrayOf(s[0] + accDx, s[1] + accDy, s[2], s[3]))
                                 },
@@ -1074,6 +1137,9 @@ private fun BoxScope.MaskSelectionOverlay(
         MaskEditorPanel(
             widget = widget,
             zoom = zoom,
+            viewportWidthDp = viewportWidthDp,
+            viewportHeightDp = viewportHeightDp,
+            scrollYDp = scrollYDp,
             isRefreshing = isRefreshing,
             actions = actions,
             onClose = onClose,
@@ -1089,13 +1155,17 @@ private fun BoxScope.MaskSelectionOverlay(
 private fun MaskEditorPanel(
     widget: MaskWidget,
     zoom: Float,
+    viewportWidthDp: Float,
+    viewportHeightDp: Float,
+    scrollYDp: Float,
     isRefreshing: Boolean,
     actions: MaskWidgetActions,
     onClose: () -> Unit,
     onDragPanel: (dxDp: Float, dyDp: Float) -> Unit
 ) {
     val density = LocalDensity.current
-    var tab by remember(widget.id) { mutableStateOf(0) } // 0 Crop, 1 Adjust, 2 Style, 3 Text
+    var tab by remember(widget.id) { mutableStateOf(0) } // 0 Crop, 1 Transform, 2 Look, 3 Text
+    var collapsed by remember(widget.id) { mutableStateOf(false) }
     // Local text field state avoids DataStore round-trip reordering keystrokes while typing.
     var textValue by remember(widget.id) { mutableStateOf(TextFieldValue(widget.overlayText)) }
     var lastCommittedText by remember(widget.id) { mutableStateOf(widget.overlayText) }
@@ -1105,32 +1175,145 @@ private fun MaskEditorPanel(
             lastCommittedText = widget.overlayText
         }
     }
-    val panelBg = Color(0xE6101620)
-    val border = Color(0xFF4A90E2)
-    val tabs = listOf("Crop", "Adjust", "Style", "Text")
+
+    val panelBg = Color(0xEC0B111A)
+    val headerBg = Color(0xFF142030)
+    val accent = Color(0xFF4A90E2)
+    val activeGreen = Color(0xFF7CFFB2)
+    val dangerRed = Color(0xFFFF5252)
+    val subtleText = Color(0xFF8FA3BA)
+    val labelText = Color(0xFFC8DCF5)
+    val (dispW, dispH) = widget.displayFrameSize()
+
+    val tabs = listOf(
+        "Crop" to Icons.Filled.Crop,
+        "Transform" to Icons.Filled.OpenWith,
+        "Look" to Icons.Filled.Palette,
+        "Text" to Icons.Filled.TextFields
+    )
 
     @Composable
-    fun Chip(label: String, active: Boolean = false, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-        val b = when { danger -> Color(0xFFE53935); active -> Color(0xFF7CFFB2); else -> border }
-        val bg = when { danger -> Color(0xCC3A1010); active -> Color(0xFF27405C); else -> Color(0xCC101018) }
-        Box(
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(bg).border(1.dp, b, RoundedCornerShape(8.dp))
-                .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp),
-            contentAlignment = Alignment.Center
-        ) { Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1) }
-    }
-
-    @Composable
-    fun ColorDot(color: Int, selected: Boolean, label: String, onClick: () -> Unit) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 2.dp)) {
-            Box(modifier = Modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(Color(color))
-                .border(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF7CFFB2) else Color(0xFF8899AA), RoundedCornerShape(12.dp)))
-            Text(label, color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall, fontSize = 9.sp)
+    fun ActionChip(
+        label: String,
+        icon: ImageVector? = null,
+        active: Boolean = false,
+        danger: Boolean = false,
+        enabled: Boolean = true,
+        rotateIconDeg: Float = 0f,
+        onClick: () -> Unit
+    ) {
+        val borderColor = when {
+            !enabled -> Color(0xFF2B3A4D)
+            danger -> dangerRed
+            active -> activeGreen
+            else -> Color(0xFF355070)
+        }
+        val bg = when {
+            !enabled -> Color(0x6610151D)
+            danger -> Color(0xCC3A1216)
+            active -> Color(0xFF1E3A54)
+            else -> Color(0xCC111925)
+        }
+        val fg = when {
+            !enabled -> Color(0xFF5A6B7D)
+            danger -> Color(0xFFFFB3B3)
+            active -> activeGreen
+            else -> Color.White
+        }
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(9.dp))
+                .background(bg)
+                .border(1.dp, borderColor, RoundedCornerShape(9.dp))
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = fg,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .then(if (rotateIconDeg != 0f) Modifier.graphicsLayer { rotationZ = rotateIconDeg } else Modifier)
+                )
+            }
+            if (label.isNotEmpty()) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = fg, maxLines = 1, fontSize = 11.sp)
+            }
         }
     }
 
     @Composable
-    fun EditorSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, valueText: String, onBegin: () -> Unit, onChange: (Float) -> Unit) {
+    fun ToolbarIcon(
+        icon: ImageVector,
+        label: String,
+        danger: Boolean = false,
+        enabled: Boolean = true,
+        onClick: () -> Unit
+    ) {
+        val fg = when {
+            !enabled -> Color(0xFF4B5B6E)
+            danger -> dangerRed
+            else -> Color(0xFFD6E4F5)
+        }
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
+            Text(label, color = fg, style = MaterialTheme.typography.labelSmall, fontSize = 9.sp, maxLines = 1)
+        }
+    }
+
+    @Composable
+    fun ColorDot(color: Int, selected: Boolean, label: String, onClick: () -> Unit) {
+        val isClear = color == 0
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 3.dp, vertical = 2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (isClear) Color(0xFF202A36) else Color(color))
+                    .border(
+                        width = if (selected) 2.dp else 1.dp,
+                        color = if (selected) activeGreen else Color(0xFF6B7F94),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isClear) {
+                    Icon(Icons.Filled.Close, contentDescription = "Clear", tint = Color(0xFFFF8A80), modifier = Modifier.size(14.dp))
+                } else if (selected) {
+                    val checkTint = if (color == 0xFFFFFFFF.toInt() || color == 0xFF7CFFB2.toInt() || color == 0xFF00E5FF.toInt() || color == 0xFFFFC107.toInt()) Color.Black else Color.White
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = checkTint, modifier = Modifier.size(13.dp))
+                }
+            }
+            Text(label, color = if (selected) activeGreen else subtleText, style = MaterialTheme.typography.labelSmall, fontSize = 9.sp, maxLines = 1)
+        }
+    }
+
+    @Composable
+    fun EditorSlider(
+        icon: ImageVector,
+        label: String,
+        value: Float,
+        range: ClosedFloatingPointRange<Float>,
+        valueText: String,
+        onBegin: () -> Unit,
+        onChange: (Float) -> Unit
+    ) {
         var dragging by remember(label) { mutableStateOf(false) }
         var localValue by remember(label) { mutableFloatStateOf(value.coerceIn(range.start, range.endInclusive)) }
         LaunchedEffect(value, range.start, range.endInclusive) {
@@ -1138,7 +1321,9 @@ private fun MaskEditorPanel(
         }
         val shown = if (dragging) localValue.coerceIn(range.start, range.endInclusive) else value.coerceIn(range.start, range.endInclusive)
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(52.dp))
+            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(label, color = labelText, style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, modifier = Modifier.width(46.dp))
             Slider(
                 value = shown,
                 onValueChange = {
@@ -1151,140 +1336,382 @@ private fun MaskEditorPanel(
                     localValue = localValue.coerceIn(range.start, range.endInclusive)
                 },
                 valueRange = range,
-                modifier = Modifier.weight(1f).height(32.dp)
+                colors = SliderDefaults.colors(
+                    thumbColor = activeGreen,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = Color(0xFF253447)
+                ),
+                modifier = Modifier.weight(1f).height(28.dp)
             )
-            Text(valueText, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(46.dp))
+            Text(
+                valueText,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                modifier = Modifier.width(42.dp)
+            )
         }
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth().border(1.dp, border, RoundedCornerShape(16.dp)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(16.dp)),
         colors = CardDefaults.cardColors(containerColor = panelBg),
         shape = RoundedCornerShape(16.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            // Draggable header bar with collapse & Done actions.
             Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF162233))
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(headerBg)
                     .pointerInput(widget.id) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
                             onDragPanel(with(density) { dragAmount.x.toDp().value }, with(density) { dragAmount.y.toDp().value })
                         }
                     }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(":::", color = Color(0xFF7CFFB2), fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Filled.DragIndicator, contentDescription = "Drag panel", tint = activeGreen, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Photo editor", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
-                    Text("Drag bar to move panel", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
-                }
-                Chip("Done", active = true, onClick = onClose)
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                tabs.forEachIndexed { i, name -> Chip(name, active = tab == i, onClick = { tab = i }) }
-            }
-
-            when (tab) {
-                0 -> {
-                    Text("Crop frame", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
-                    EditorSlider("Left", widget.cropX, 0f..(1f - widget.cropWidth).coerceAtLeast(0f), "${(widget.cropX * 100).roundToInt()}%", actions.onBeginEdit) { v ->
-                        actions.onUpdate { it.copy(cropX = v.coerceIn(0f, (1f - it.cropWidth).coerceAtLeast(0f))) } }
-                    EditorSlider("Top", widget.cropY, 0f..(1f - widget.cropHeight).coerceAtLeast(0f), "${(widget.cropY * 100).roundToInt()}%", actions.onBeginEdit) { v ->
-                        actions.onUpdate { it.copy(cropY = v.coerceIn(0f, (1f - it.cropHeight).coerceAtLeast(0f))) } }
-                    EditorSlider("Width", widget.cropWidth, 0.02f..1f, "${(widget.cropWidth * 100).roundToInt()}%", actions.onBeginEdit) { v ->
-                        val cw = v.coerceIn(0.02f, 1f)
-                        actions.onUpdate {
-                            val center = it.cropX + it.cropWidth / 2f
-                            it.copy(cropWidth = cw, cropX = (center - cw / 2f).coerceIn(0f, (1f - cw).coerceAtLeast(0f)))
-                        } }
-                    EditorSlider("Height", widget.cropHeight, 0.02f..1f, "${(widget.cropHeight * 100).roundToInt()}%", actions.onBeginEdit) { v ->
-                        val ch = v.coerceIn(0.02f, 1f)
-                        actions.onUpdate {
-                            val center = it.cropY + it.cropHeight / 2f
-                            it.copy(cropHeight = ch, cropY = (center - ch / 2f).coerceIn(0f, (1f - ch).coerceAtLeast(0f)))
-                        } }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Chip("Full") { actions.onUpdate { it.copy(cropX = 0f, cropY = 0f, cropWidth = 1f, cropHeight = 1f) } }
-                        Chip("1:1") { actions.onUpdate { val s = minOf(it.cropWidth, it.cropHeight).coerceIn(0.02f, 1f); val cx = (it.cropX + (it.cropWidth - s) / 2f).coerceIn(0f, 1f - s); val cy = (it.cropY + (it.cropHeight - s) / 2f).coerceIn(0f, 1f - s); it.copy(cropX = cx, cropY = cy, cropWidth = s, cropHeight = s) } }
-                        Chip("16:9") { actions.onUpdate { var cw = it.cropWidth; var ch = (cw * 9f / 16f); if (ch > 1f) { ch = 1f; cw = (ch * 16f / 9f).coerceAtMost(1f) }; val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, 1f - cw); val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, 1f - ch); it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.02f)) } }
-                        Chip("4:3") { actions.onUpdate { var cw = it.cropWidth; var ch = (cw * 3f / 4f); if (ch > 1f) { ch = 1f; cw = (ch * 4f / 3f).coerceAtMost(1f) }; val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, 1f - cw); val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, 1f - ch); it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.02f)) } }
-                    }
-                }
-                1 -> {
-                    Text("Adjust size", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
-                    EditorSlider("Zoom", zoom, 0.5f..3f, "${(zoom * 100).roundToInt()}%", actions.onBeginEdit) { v -> actions.onSetZoom(v) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Chip("Zoom -") { actions.onZoomChange(1f / 1.1f) }
-                        Chip("Zoom +") { actions.onZoomChange(1.1f) }
-                        Chip("Reset zoom", active = kotlin.math.abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
-                    }
-                    Text("Scale mode", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Chip("Frame only", active = !widget.scaleContent) { if (widget.scaleContent) actions.onToggleScaleContent() }
-                        Chip("Scale content", active = widget.scaleContent) { if (!widget.scaleContent) actions.onToggleScaleContent() }
-                    }
-                }
-                2 -> {
-                    Text("Background", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Chip("Original", active = widget.backgroundColorArgb == null && widget.backgroundMode == 0) { actions.onUpdate { it.copy(backgroundMode = 0, backgroundColorArgb = null) } }
-                        ColorDot(0x00000000, selected = widget.backgroundColorArgb == 0, label = "Clear") { actions.onUpdate { it.copy(backgroundColorArgb = 0) } }
-                        ColorDot(0xFF000000.toInt(), selected = widget.backgroundColorArgb == 0xFF000000.toInt(), label = "Black") { actions.onUpdate { it.copy(backgroundColorArgb = 0xFF000000.toInt(), backgroundMode = 2) } }
-                        ColorDot(0xFFFFFFFF.toInt(), selected = widget.backgroundColorArgb == 0xFFFFFFFF.toInt(), label = "White") { actions.onUpdate { it.copy(backgroundColorArgb = 0xFFFFFFFF.toInt()) } }
-                        ColorDot(0xFF1A1A1A.toInt(), selected = widget.backgroundColorArgb == 0xFF1A1A1A.toInt(), label = "Dark") { actions.onUpdate { it.copy(backgroundColorArgb = 0xFF1A1A1A.toInt()) } }
-                    }
-                    Text("Text / icon tint", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Chip("Original", active = widget.textColorArgb == null && !widget.forceWhiteText) { actions.onUpdate { it.copy(textColorArgb = null, forceWhiteText = false) } }
-                        ColorDot(0xFFFFFFFF.toInt(), selected = widget.textColorArgb == 0xFFFFFFFF.toInt(), label = "White") { actions.onUpdate { it.copy(textColorArgb = 0xFFFFFFFF.toInt(), forceWhiteText = true) } }
-                        ColorDot(0xFF000000.toInt(), selected = widget.textColorArgb == 0xFF000000.toInt(), label = "Black") { actions.onUpdate { it.copy(textColorArgb = 0xFF000000.toInt(), forceWhiteText = false) } }
-                        ColorDot(0xFF00E5FF.toInt(), selected = widget.textColorArgb == 0xFF00E5FF.toInt(), label = "Cyan") { actions.onUpdate { it.copy(textColorArgb = 0xFF00E5FF.toInt(), forceWhiteText = false) } }
-                        ColorDot(0xFF7CFFB2.toInt(), selected = widget.textColorArgb == 0xFF7CFFB2.toInt(), label = "Green") { actions.onUpdate { it.copy(textColorArgb = 0xFF7CFFB2.toInt(), forceWhiteText = false) } }
-                    }
-                }
-                3 -> {
-                    Text("Overlay text (drag text on widget to move)", color = Color(0xFF9AA7B8), style = MaterialTheme.typography.labelSmall)
-                    OutlinedTextField(
-                        value = textValue,
-                        onValueChange = { v ->
-                            val next = v.text.take(60)
-                            textValue = v.copy(text = next)
-                            lastCommittedText = next
-                            actions.onUpdate { it.copy(overlayText = next) }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        placeholder = { Text("Type text...") },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.White)
+                    Text("Photo Editor", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    Text(
+                        "${dispW.roundToInt()}×${dispH.roundToInt()} · ${(zoom * 100).roundToInt()}% · ${(widget.opacity * 100).roundToInt()}%",
+                        color = subtleText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.sp,
+                        maxLines = 1
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Chip("A-") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp - 2).coerceIn(8, 96)) } }
-                        Text("${widget.overlayTextSizeSp}sp", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        Chip("A+") { actions.onUpdate { it.copy(overlayTextSizeSp = (it.overlayTextSizeSp + 2).coerceIn(8, 96)) } }
-                        Chip("Center") { actions.onUpdate { it.copy(overlayTextOffsetX = 0f, overlayTextOffsetY = 0f) } }
-                        Chip("Clear", danger = widget.overlayText.isNotBlank()) { textValue = TextFieldValue(""); lastCommittedText = ""; actions.onUpdate { it.copy(overlayText = "") } }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Color", color = Color(0xFFBFD7FF), style = MaterialTheme.typography.labelSmall)
-                        ColorDot(0xFFFFFFFF.toInt(), selected = widget.overlayTextColorArgb == 0xFFFFFFFF.toInt(), label = "White") { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFFFFFFFF.toInt()) } }
-                        ColorDot(0xFF000000.toInt(), selected = widget.overlayTextColorArgb == 0xFF000000.toInt(), label = "Black") { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF000000.toInt()) } }
-                        ColorDot(0xFF7CFFB2.toInt(), selected = widget.overlayTextColorArgb == 0xFF7CFFB2.toInt(), label = "Green") { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF7CFFB2.toInt()) } }
-                        ColorDot(0xFF00E5FF.toInt(), selected = widget.overlayTextColorArgb == 0xFF00E5FF.toInt(), label = "Cyan") { actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF00E5FF.toInt()) } }
-                    }
                 }
+                IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        imageVector = if (collapsed) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (collapsed) "Expand panel" else "Collapse panel",
+                        tint = labelText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(2.dp))
+                ActionChip("Done", icon = Icons.Filled.Check, active = true, onClick = onClose)
             }
 
+            if (!collapsed) {
+                // Icon + label tab bar.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF0E1622))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    tabs.forEachIndexed { i, (name, icon) ->
+                        val active = tab == i
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) Color(0xFF1D3550) else Color.Transparent)
+                                .then(if (active) Modifier.border(1.dp, accent, RoundedCornerShape(8.dp)) else Modifier)
+                                .clickable { tab = i }
+                                .padding(vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(icon, contentDescription = name, tint = if (active) activeGreen else subtleText, modifier = Modifier.size(16.dp))
+                            Text(name, color = if (active) Color.White else subtleText, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, maxLines = 1)
+                        }
+                    }
+                }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Chip("Undo", enabled = actions.canUndo, onClick = actions.onUndo)
-                Chip("Reset") { actions.onUpdate { w -> w.copy(cropX=0f,cropY=0f,cropWidth=1f,cropHeight=1f,maskZoom=1f,scaleContent=true,backgroundMode=0,backgroundColorArgb=null,textColorArgb=null,forceWhiteText=false,overlayText="",overlayTextColorArgb=0xFFFFFFFF.toInt(),overlayTextSizeSp=20,overlayTextOffsetX=0f,overlayTextOffsetY=0f,previewZoom=1f,previewPanX=0f,previewPanY=0f) } }
-                Spacer(Modifier.weight(1f))
-                Chip("Help", onClick = actions.onToggleHelp)
-                if (isRefreshing) { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) } else { Chip("Refresh", onClick = actions.onRefresh) }
-                Chip("Remove", danger = true, onClick = actions.onRemove)
+                when (tab) {
+                    // CROP TAB
+                    0 -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                            ActionChip("Full", icon = Icons.Filled.CropFree, active = widget.cropX < 0.005f && widget.cropY < 0.005f && widget.cropWidth > 0.995f && widget.cropHeight > 0.995f) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(cropX = 0f, cropY = 0f, cropWidth = 1f, cropHeight = 1f) }
+                            }
+                            ActionChip("1:1", icon = Icons.Filled.CropSquare) {
+                                actions.onBeginEdit()
+                                actions.onUpdate {
+                                    val s = minOf(it.cropWidth, it.cropHeight).coerceIn(0.02f, 1f)
+                                    val cx = (it.cropX + (it.cropWidth - s) / 2f).coerceIn(0f, (1f - s).coerceAtLeast(0f))
+                                    val cy = (it.cropY + (it.cropHeight - s) / 2f).coerceIn(0f, (1f - s).coerceAtLeast(0f))
+                                    it.copy(cropX = cx, cropY = cy, cropWidth = s, cropHeight = s)
+                                }
+                            }
+                            ActionChip("16:9", icon = Icons.Filled.Crop169) {
+                                actions.onBeginEdit()
+                                actions.onUpdate {
+                                    var cw = it.cropWidth
+                                    var ch = cw * 9f / 16f
+                                    if (ch > 1f) { ch = 1f; cw = (ch * 16f / 9f).coerceAtMost(1f) }
+                                    val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, (1f - cw).coerceAtLeast(0f))
+                                    val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, (1f - ch).coerceAtLeast(0f))
+                                    it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.02f))
+                                }
+                            }
+                            ActionChip("4:3", icon = Icons.Filled.CropLandscape) {
+                                actions.onBeginEdit()
+                                actions.onUpdate {
+                                    var cw = it.cropWidth
+                                    var ch = cw * 3f / 4f
+                                    if (ch > 1f) { ch = 1f; cw = (ch * 4f / 3f).coerceAtMost(1f) }
+                                    val cx = (it.cropX + (it.cropWidth - cw) / 2f).coerceIn(0f, (1f - cw).coerceAtLeast(0f))
+                                    val cy = (it.cropY + (it.cropHeight - ch) / 2f).coerceIn(0f, (1f - ch).coerceAtLeast(0f))
+                                    it.copy(cropX = cx, cropY = cy, cropWidth = cw, cropHeight = ch.coerceAtLeast(0.02f))
+                                }
+                            }
+                        }
+                        EditorSlider(Icons.Filled.BorderLeft, "Left", widget.cropX, 0f..(1f - widget.cropWidth).coerceAtLeast(0f), "${(widget.cropX * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                            actions.onUpdate { it.copy(cropX = v.coerceIn(0f, (1f - it.cropWidth).coerceAtLeast(0f))) }
+                        }
+                        EditorSlider(Icons.Filled.BorderTop, "Top", widget.cropY, 0f..(1f - widget.cropHeight).coerceAtLeast(0f), "${(widget.cropY * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                            actions.onUpdate { it.copy(cropY = v.coerceIn(0f, (1f - it.cropHeight).coerceAtLeast(0f))) }
+                        }
+                        EditorSlider(Icons.Filled.SwapHoriz, "Width", widget.cropWidth, 0.02f..1f, "${(widget.cropWidth * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                            val cw = v.coerceIn(0.02f, 1f)
+                            actions.onUpdate {
+                                val center = it.cropX + it.cropWidth / 2f
+                                it.copy(cropWidth = cw, cropX = (center - cw / 2f).coerceIn(0f, (1f - cw).coerceAtLeast(0f)))
+                            }
+                        }
+                        EditorSlider(Icons.Filled.SwapVert, "Height", widget.cropHeight, 0.02f..1f, "${(widget.cropHeight * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                            val ch = v.coerceIn(0.02f, 1f)
+                            actions.onUpdate {
+                                val center = it.cropY + it.cropHeight / 2f
+                                it.copy(cropHeight = ch, cropY = (center - ch / 2f).coerceIn(0f, (1f - ch).coerceAtLeast(0f)))
+                            }
+                        }
+                    }
+
+                    // TRANSFORM TAB (Zoom, Scale Mode, Rotate, Flip, Align)
+                    1 -> {
+                        EditorSlider(Icons.Filled.ZoomIn, "Zoom", zoom, 0.5f..3f, "${(zoom * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                            actions.onSetZoom(v)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ActionChip("", icon = Icons.Filled.Remove) { actions.onZoomChange(1f / 1.1f) }
+                            ActionChip("100%", active = kotlin.math.abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
+                            ActionChip("", icon = Icons.Filled.Add) { actions.onZoomChange(1.1f) }
+                            Spacer(Modifier.weight(1f))
+                            ActionChip("Frame", icon = Icons.Filled.CropFree, active = !widget.scaleContent) {
+                                if (widget.scaleContent) actions.onToggleScaleContent()
+                            }
+                            ActionChip("Content", icon = Icons.Filled.AspectRatio, active = widget.scaleContent) {
+                                if (!widget.scaleContent) actions.onToggleScaleContent()
+                            }
+                        }
+                        EditorSlider(Icons.Filled.RotateRight, "Rotate", widget.rotationDeg, -180f..180f, "${widget.rotationDeg.roundToInt()}°", actions.onBeginEdit) { v ->
+                            actions.onUpdate { it.copy(rotationDeg = v.coerceIn(-180f, 180f)) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ActionChip("-90°", icon = Icons.Filled.RotateLeft) {
+                                actions.onBeginEdit()
+                                actions.onUpdate {
+                                    var next = it.rotationDeg - 90f
+                                    if (next < -180f) next += 360f
+                                    it.copy(rotationDeg = next)
+                                }
+                            }
+                            ActionChip("0°", active = kotlin.math.abs(widget.rotationDeg) < 0.5f) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(rotationDeg = 0f) }
+                            }
+                            ActionChip("+90°", icon = Icons.Filled.RotateRight) {
+                                actions.onBeginEdit()
+                                actions.onUpdate {
+                                    var next = it.rotationDeg + 90f
+                                    if (next > 180f) next -= 360f
+                                    it.copy(rotationDeg = next)
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ActionChip("Flip H", icon = Icons.Filled.Flip, active = widget.flipX) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(flipX = !it.flipX) }
+                            }
+                            ActionChip("Flip V", icon = Icons.Filled.Flip, rotateIconDeg = 90f, active = widget.flipY) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(flipY = !it.flipY) }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            ActionChip("H", icon = Icons.Filled.AlignHorizontalCenter) {
+                                val targetX = ((viewportWidthDp - dispW) / 2f).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                actions.onMove(targetX, widget.offsetYDp)
+                            }
+                            ActionChip("V", icon = Icons.Filled.AlignVerticalCenter) {
+                                val targetY = (scrollYDp + (viewportHeightDp - dispH) / 2f).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                actions.onMove(widget.offsetXDp, targetY)
+                            }
+                        }
+                    }
+
+                    // LOOK TAB (Opacity, Corners, Background, Tint)
+                    2 -> {
+                        EditorSlider(Icons.Filled.Opacity, "Opacity", widget.opacity, 0.1f..1f, "${(widget.opacity * 100).roundToInt()}%", actions.onBeginEdit) { v ->
+                            actions.onUpdate { it.copy(opacity = v.coerceIn(0.1f, 1f)) }
+                        }
+                        EditorSlider(Icons.Filled.RoundedCorner, "Corners", widget.cornerRadiusDp, 0f..48f, "${widget.cornerRadiusDp.roundToInt()}dp", actions.onBeginEdit) { v ->
+                            actions.onUpdate { it.copy(cornerRadiusDp = v.coerceIn(0f, 48f)) }
+                        }
+                        Text("Background", color = subtleText, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ActionChip("Auto", active = widget.backgroundColorArgb == null && widget.backgroundMode == 0) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(backgroundMode = 0, backgroundColorArgb = null) }
+                            }
+                            ColorDot(0x00000000, selected = widget.backgroundColorArgb == 0, label = "Clear") {
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0) }
+                            }
+                            ColorDot(0xFF000000.toInt(), selected = widget.backgroundColorArgb == 0xFF000000.toInt(), label = "Black") {
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0xFF000000.toInt(), backgroundMode = 2) }
+                            }
+                            ColorDot(0xFF1A1A1A.toInt(), selected = widget.backgroundColorArgb == 0xFF1A1A1A.toInt(), label = "Dark") {
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0xFF1A1A1A.toInt()) }
+                            }
+                            ColorDot(0xFFFFFFFF.toInt(), selected = widget.backgroundColorArgb == 0xFFFFFFFF.toInt(), label = "White") {
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0xFFFFFFFF.toInt()) }
+                            }
+                        }
+                        Text("Text / icon tint", color = subtleText, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ActionChip("Auto", active = widget.textColorArgb == null && !widget.forceWhiteText) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(textColorArgb = null, forceWhiteText = false) }
+                            }
+                            ColorDot(0xFFFFFFFF.toInt(), selected = widget.textColorArgb == 0xFFFFFFFF.toInt(), label = "White") {
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(textColorArgb = 0xFFFFFFFF.toInt(), forceWhiteText = true) }
+                            }
+                            ColorDot(0xFF00E5FF.toInt(), selected = widget.textColorArgb == 0xFF00E5FF.toInt(), label = "Cyan") {
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(textColorArgb = 0xFF00E5FF.toInt(), forceWhiteText = false) }
+                            }
+                            ColorDot(0xFF7CFFB2.toInt(), selected = widget.textColorArgb == 0xFF7CFFB2.toInt(), label = "Green") {
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(textColorArgb = 0xFF7CFFB2.toInt(), forceWhiteText = false) }
+                            }
+                            ColorDot(0xFFFFC107.toInt(), selected = widget.textColorArgb == 0xFFFFC107.toInt(), label = "Amber") {
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(textColorArgb = 0xFFFFC107.toInt(), forceWhiteText = false) }
+                            }
+                            ColorDot(0xFFFF5252.toInt(), selected = widget.textColorArgb == 0xFFFF5252.toInt(), label = "Red") {
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(textColorArgb = 0xFFFF5252.toInt(), forceWhiteText = false) }
+                            }
+                        }
+                    }
+
+                    // TEXT TAB (Caption, Size slider, Center/Clear, Color)
+                    3 -> {
+                        OutlinedTextField(
+                            value = textValue,
+                            onValueChange = { v ->
+                                val next = v.text.take(60)
+                                textValue = v.copy(text = next)
+                                lastCommittedText = next
+                                actions.onUpdate { it.copy(overlayText = next) }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp)) },
+                            trailingIcon = if (textValue.text.isNotEmpty()) {
+                                {
+                                    IconButton(
+                                        onClick = {
+                                            textValue = TextFieldValue("")
+                                            lastCommittedText = ""
+                                            actions.onBeginEdit()
+                                            actions.onUpdate { it.copy(overlayText = "") }
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) { Icon(Icons.Filled.Close, contentDescription = "Clear text", tint = subtleText, modifier = Modifier.size(16.dp)) }
+                                }
+                            } else null,
+                            placeholder = { Text("Caption on widget (drag to move)", color = subtleText, fontSize = 12.sp) },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.White),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accent,
+                                unfocusedBorderColor = Color(0xFF355070),
+                                cursorColor = activeGreen
+                            )
+                        )
+                        EditorSlider(Icons.Filled.FormatSize, "Size", widget.overlayTextSizeSp.toFloat(), 8f..96f, "${widget.overlayTextSizeSp}sp", actions.onBeginEdit) { v ->
+                            actions.onUpdate { it.copy(overlayTextSizeSp = v.roundToInt().coerceIn(8, 96)) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ActionChip("Center", icon = Icons.Filled.CenterFocusStrong) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(overlayTextOffsetX = 0f, overlayTextOffsetY = 0f) }
+                            }
+                            ActionChip("Clear", icon = Icons.Filled.DeleteSweep, danger = widget.overlayText.isNotBlank(), enabled = widget.overlayText.isNotBlank()) {
+                                textValue = TextFieldValue("")
+                                lastCommittedText = ""
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(overlayText = "") }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ColorDot(0xFFFFFFFF.toInt(), selected = widget.overlayTextColorArgb == 0xFFFFFFFF.toInt(), label = "White") {
+                                actions.onUpdate { it.copy(overlayTextColorArgb = 0xFFFFFFFF.toInt()) }
+                            }
+                            ColorDot(0xFF000000.toInt(), selected = widget.overlayTextColorArgb == 0xFF000000.toInt(), label = "Black") {
+                                actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF000000.toInt()) }
+                            }
+                            ColorDot(0xFF7CFFB2.toInt(), selected = widget.overlayTextColorArgb == 0xFF7CFFB2.toInt(), label = "Green") {
+                                actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF7CFFB2.toInt()) }
+                            }
+                            ColorDot(0xFF00E5FF.toInt(), selected = widget.overlayTextColorArgb == 0xFF00E5FF.toInt(), label = "Cyan") {
+                                actions.onUpdate { it.copy(overlayTextColorArgb = 0xFF00E5FF.toInt()) }
+                            }
+                            ColorDot(0xFFFFC107.toInt(), selected = widget.overlayTextColorArgb == 0xFFFFC107.toInt(), label = "Amber") {
+                                actions.onUpdate { it.copy(overlayTextColorArgb = 0xFFFFC107.toInt()) }
+                            }
+                            ColorDot(0xFFFF5252.toInt(), selected = widget.overlayTextColorArgb == 0xFFFF5252.toInt(), label = "Red") {
+                                actions.onUpdate { it.copy(overlayTextColorArgb = 0xFFFF5252.toInt()) }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom icon action bar.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF0E1622))
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ToolbarIcon(Icons.Filled.Undo, "Undo", enabled = actions.canUndo, onClick = actions.onUndo)
+                    ToolbarIcon(Icons.Filled.RestartAlt, "Reset") {
+                        actions.onBeginEdit()
+                        actions.onUpdate { w ->
+                            w.copy(
+                                cropX = 0f, cropY = 0f, cropWidth = 1f, cropHeight = 1f,
+                                maskZoom = 1f, scaleContent = true,
+                                backgroundMode = 0, backgroundColorArgb = null,
+                                textColorArgb = null, forceWhiteText = false,
+                                overlayText = "", overlayTextColorArgb = 0xFFFFFFFF.toInt(),
+                                overlayTextSizeSp = 20, overlayTextOffsetX = 0f, overlayTextOffsetY = 0f,
+                                opacity = 1f, rotationDeg = 0f, flipX = false, flipY = false, cornerRadiusDp = 0f,
+                                previewZoom = 1f, previewPanX = 0f, previewPanY = 0f
+                            )
+                        }
+                    }
+                    ToolbarIcon(Icons.Filled.HelpOutline, "Help", onClick = actions.onToggleHelp)
+                    if (isRefreshing) {
+                        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = activeGreen, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        }
+                    } else {
+                        ToolbarIcon(Icons.Filled.Refresh, "Refresh", onClick = actions.onRefresh)
+                    }
+                    ToolbarIcon(Icons.Filled.DeleteOutline, "Remove", danger = true, onClick = actions.onRemove)
+                }
             }
         }
     }

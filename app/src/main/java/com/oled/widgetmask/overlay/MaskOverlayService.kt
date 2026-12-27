@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -151,43 +153,61 @@ class MaskOverlayService : LifecycleService(), SavedStateRegistryOwner, ViewMode
                                     cropH = widget.cropHeight.coerceIn(0.02f, 1f),
                                     nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
                                 )
+                                val radiusDp = widget.cornerRadiusDp.coerceIn(0f, 48f)
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .offset { IntOffset(xDp.dp.roundToPx(), yDp.dp.roundToPx()) }
                                         .size(frameWidthDp.dp, frameHeightDp.dp)
-                                        .clipToBounds(),
+                                        .graphicsLayer {
+                                            alpha = widget.opacity.coerceIn(0.1f, 1f)
+                                            rotationZ = widget.rotationDeg.coerceIn(-180f, 180f)
+                                        }
+                                        .then(
+                                            if (radiusDp > 0f) Modifier.clip(RoundedCornerShape(radiusDp.dp))
+                                            else Modifier.clipToBounds()
+                                        ),
                                     contentAlignment = Alignment.TopStart
                                 ) {
-                                    WidgetHostSurface(
-                                        hostManager = hostManager,
-                                        hostView = hostView,
-                                        surfacePriority = WidgetHostManager.SURFACE_PRIORITY_OVERLAY,
+                                    Box(
                                         modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .requiredSize(baseWidth.dp, baseHeight.dp)
+                                            .fillMaxSize()
                                             .graphicsLayer {
-                                                transformOrigin = TransformOrigin(0f, 0f)
-                                                scaleX = transform.scaleX
-                                                scaleY = transform.scaleY
-                                                translationX = transform.translationXDp * pxPerDp
-                                                translationY = transform.translationYDp * pxPerDp
+                                                scaleX = if (widget.flipX) -1f else 1f
+                                                scaleY = if (widget.flipY) -1f else 1f
                                             },
-                                        onUpdate = { view ->
-                                            hostManager.applyWidgetStyle(
-                                                view,
-                                                widget.backgroundMode,
-                                                widget.forceWhiteText,
-                                                widget.backgroundColorArgb,
-                                                widget.textColorArgb
-                                            )
-                                            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                                            view.isClickable = false
-                                            view.isLongClickable = false
-                                            view.isFocusable = false
-                                            view.isFocusableInTouchMode = false
-                                        }
-                                    )
+                                        contentAlignment = Alignment.TopStart
+                                    ) {
+                                        WidgetHostSurface(
+                                            hostManager = hostManager,
+                                            hostView = hostView,
+                                            surfacePriority = WidgetHostManager.SURFACE_PRIORITY_OVERLAY,
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .requiredSize(baseWidth.dp, baseHeight.dp)
+                                                .graphicsLayer {
+                                                    transformOrigin = TransformOrigin(0f, 0f)
+                                                    scaleX = transform.scaleX
+                                                    scaleY = transform.scaleY
+                                                    translationX = transform.translationXDp * pxPerDp
+                                                    translationY = transform.translationYDp * pxPerDp
+                                                },
+                                            onUpdate = { view ->
+                                                hostManager.applyWidgetStyle(
+                                                    view,
+                                                    widget.backgroundMode,
+                                                    widget.forceWhiteText,
+                                                    widget.backgroundColorArgb,
+                                                    widget.textColorArgb
+                                                )
+                                                view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                                view.isClickable = false
+                                                view.isLongClickable = false
+                                                view.isFocusable = false
+                                                view.isFocusableInTouchMode = false
+                                            }
+                                        )
+                                    }
                                     if (widget.overlayText.isNotBlank()) {
                                         Box(
                                             modifier = Modifier

@@ -52,7 +52,13 @@ data class MaskWidget(
     val overlayTextSizeSp: Int = 20,
     // Normalized offset (-0.5..0.5) of the overlay text from the frame center.
     val overlayTextOffsetX: Float = 0f,
-    val overlayTextOffsetY: Float = 0f
+    val overlayTextOffsetY: Float = 0f,
+    // Photo-editor look/transform controls (defaults keep existing widgets unchanged).
+    val opacity: Float = 1f,
+    val rotationDeg: Float = 0f,
+    val flipX: Boolean = false,
+    val flipY: Boolean = false,
+    val cornerRadiusDp: Float = 0f
 )
 
 data class MaskPrefs(
@@ -282,7 +288,12 @@ object MaskPrefsRepo {
                             overlayTextColorArgb = o.optLong("overlayTextColorArgb", 0xFFFFFFFF).toInt(),
                             overlayTextSizeSp = o.optInt("overlayTextSizeSp", 20).coerceIn(8, 96),
                             overlayTextOffsetX = o.optDouble("overlayTextOffsetX", 0.0).toFloat().coerceIn(-0.5f, 0.5f),
-                            overlayTextOffsetY = o.optDouble("overlayTextOffsetY", 0.0).toFloat().coerceIn(-0.5f, 0.5f)
+                            overlayTextOffsetY = o.optDouble("overlayTextOffsetY", 0.0).toFloat().coerceIn(-0.5f, 0.5f),
+                            opacity = o.optDouble("opacity", 1.0).toFloat().coerceIn(0.1f, 1f),
+                            rotationDeg = o.optDouble("rotationDeg", 0.0).toFloat().coerceIn(-180f, 180f),
+                            flipX = o.optBoolean("flipX", false),
+                            flipY = o.optBoolean("flipY", false),
+                            cornerRadiusDp = o.optDouble("cornerRadiusDp", 0.0).toFloat().coerceIn(0f, 48f)
                         )
                     )
                 }
@@ -320,6 +331,11 @@ object MaskPrefsRepo {
                     .put("overlayTextSizeSp", w.overlayTextSizeSp)
                     .put("overlayTextOffsetX", w.overlayTextOffsetX.toDouble())
                     .put("overlayTextOffsetY", w.overlayTextOffsetY.toDouble())
+                    .put("opacity", w.opacity.toDouble())
+                    .put("rotationDeg", w.rotationDeg.toDouble())
+                    .put("flipX", w.flipX)
+                    .put("flipY", w.flipY)
+                    .put("cornerRadiusDp", w.cornerRadiusDp.toDouble())
             )
         }
         return arr.toString()
