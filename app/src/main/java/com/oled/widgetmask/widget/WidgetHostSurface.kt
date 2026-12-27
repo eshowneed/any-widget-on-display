@@ -16,14 +16,15 @@ import androidx.compose.ui.viewinterop.AndroidView
  *
  * Android's AppWidgetHost keeps only one host view per appWidgetId, so every preview,
  * dialog and the mask must display the *same* view instance. This container tracks all
- * active surfaces and reattaches the view to the most recently registered one when a
- * dialog closes (otherwise the card preview behind it goes blank).
+ * active surfaces and lets only the highest-[surfacePriority] one attach the view, so a
+ * background SetupScreen recomposition can never steal the view from the foreground mask.
  */
 @Composable
 fun WidgetHostSurface(
     hostManager: WidgetHostManager,
     hostView: AppWidgetHostView,
     modifier: Modifier = Modifier,
+    surfacePriority: Int = WidgetHostManager.SURFACE_PRIORITY_SETUP,
     onUpdate: (AppWidgetHostView) -> Unit = {}
 ) {
     var container by remember { mutableStateOf<FrameLayout?>(null) }
@@ -32,9 +33,11 @@ fun WidgetHostSurface(
     DisposableEffect(hostManager, hostView, container) {
         val c = container
         if (c != null) {
-            hostManager.registerHostContainer(appWidgetId, c) { reattachHostView(hostView, c) }
-            reattachHostView(hostView, c)
-            onUpdate(hostView)
+            hostManager.registerHostContainer(appWidgetId, c, surfacePriority) { reattachHostView(hostView, c) }
+            if (hostManager.claimHostContainer(appWidgetId, c, surfacePriority)) {
+                reattachHostView(hostView, c)
+                onUpdate(hostView)
+            }
         }
         onDispose {
             if (c != null) hostManager.unregisterHostContainer(appWidgetId, c)
@@ -45,19 +48,18 @@ fun WidgetHostSurface(
         factory = { context ->
             FrameLayout(context).also { frame ->
                 container = frame
-                reattachHostView(hostView, frame)
-                onUpdate(hostView)
+                hostManager.registerHostContainer(appWidgetId, frame, surfacePriority) { reattachHostView(hostView, frame) }
+                if (hostManager.claimHostContainer(appWidgetId, frame, surfacePriority)) {
+                    reattachHostView(hostView, frame)
+                    onUpdate(hostView)
+                }
             }
         },
         update = { frame ->
-            // A single AppWidgetHostView can only be attached to one parent.
-            // Prefer the latest surface that is actually being composed (e.g. an open dialog/editor)
-            // so it doesn't stay blank behind a still-registered card preview.
-            if (!hostManager.isActiveHostContainer(appWidgetId, frame)) {
-                hostManager.promoteHostContainer(appWidgetId, frame)
+            if (hostManager.claimHostContainer(appWidgetId, frame, surfacePriority)) {
+                reattachHostView(hostView, frame)
+                onUpdate(hostView)
             }
-            reattachHostView(hostView, frame)
-            onUpdate(hostView)
         },
         modifier = modifier
     )

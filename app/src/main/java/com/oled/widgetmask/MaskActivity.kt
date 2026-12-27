@@ -95,11 +95,15 @@ import com.oled.widgetmask.widget.WidgetHostManager
 import com.oled.widgetmask.widget.WidgetHostSurface
 import com.oled.widgetmask.widget.computeWidgetTransform
 import com.oled.widgetmask.widget.displayFrameSize
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -452,11 +456,23 @@ private fun MaskScreen(
         restoredScroll = true
     }
     // Persist scroll position only AFTER initial restore completes so startup never overwrites saved Y with 0.
+    // Throttled to at most one DataStore write per 200ms while scrolling (plus a final flush on exit):
+    // writing on every scroll frame previously emitted prefs to the still-composed SetupScreen
+    // behind the mask, causing its previews to recompose and fight over the shared host view.
     LaunchedEffect(restoredScroll) {
         if (!restoredScroll) return@LaunchedEffect
-        snapshotFlow { scrollState.value }
-            .distinctUntilChanged()
-            .collect { MaskPrefsRepo.setMaskScrollY(context, it) }
+        var latest = scrollState.value
+        try {
+            snapshotFlow { scrollState.value }
+                .distinctUntilChanged()
+                .onEach { latest = it }
+                .sample(200L)
+                .collect { MaskPrefsRepo.setMaskScrollY(context, it) }
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { MaskPrefsRepo.setMaskScrollY(context, latest) }
+            }
+        }
     }
 
     BoxWithConstraints(
@@ -750,6 +766,7 @@ private fun BoxScope.MaskWidgetItem(
         WidgetHostSurface(
             hostManager = hostManager,
             hostView = hostView,
+            surfacePriority = WidgetHostManager.SURFACE_PRIORITY_MASK,
             // Same uniform transform as Widget Control live preview and the visual crop editor.
             // requiredSize ignores the smaller frame constraints so the host view always
             // lays out at its true native size (no double-shrink of widget content).

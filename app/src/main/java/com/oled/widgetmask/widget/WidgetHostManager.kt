@@ -28,45 +28,70 @@ import com.oled.widgetmask.util.DebugLog
 private const val MASK_HOST_ID = 0x4F4C4544 // "OLED"
 
 class WidgetHostManager(private val context: Context) {
+    companion object {
+        // Lifecycle priority for the single shared AppWidgetHostView per appWidgetId.
+        // The fullscreen mask owns it while open; the overlay owns it over setup previews;
+        // setup card/dialog previews own it only when no higher-priority surface is active.
+        const val SURFACE_PRIORITY_SETUP = 1
+        const val SURFACE_PRIORITY_OVERLAY = 2
+        const val SURFACE_PRIORITY_MASK = 3
+    }
+
+    private data class SurfaceEntry(val priority: Int, val reattach: () -> Unit)
+
     private val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context)
     // AppWidgetHost.mViews keeps only ONE host view per appWidgetId. Recreating a view
     // for the same id in every preview replaces that entry, so older previews stop
     // receiving RemoteViews updates. Keep a single shared instance per id instead.
     private val cachedViews = HashMap<Int, AppWidgetHostView>()
     val host: AppWidgetHost = MaskAppWidgetHost(context, cachedViews)
-    // Surfaces (card preview, settings preview, crop editor, mask) that currently display
-    // the cached host view. When one leaves composition, the view is reattached to the
-    // most recently registered surface so previews never go blank after closing a dialog.
-    private val hostContainers = HashMap<Int, LinkedHashMap<android.view.ViewGroup, () -> Unit>>()
+    // Surfaces (card preview, settings preview, crop editor, mask, overlay) that currently
+    // display the cached host view. A stopped-but-still-composed SetupScreen keeps its
+    // registrations alive, so priority (not composition order) decides who owns the view.
+    private val hostContainers = HashMap<Int, LinkedHashMap<android.view.ViewGroup, SurfaceEntry>>()
     // Ref-count active Activities/Services so MainActivity.onStop() never stops listening
     // while MaskActivity or MaskOverlayService is already started on the same hostId.
     private var listenCount = 0
 
-    @Synchronized
-    fun registerHostContainer(appWidgetId: Int, container: android.view.ViewGroup, reattach: () -> Unit) {
-        hostContainers.getOrPut(appWidgetId) { LinkedHashMap() }[container] = reattach
-    }
+    /** Highest-priority surface for an id (ties broken by most recent registration). */
+    private fun activeEntry(map: LinkedHashMap<android.view.ViewGroup, SurfaceEntry>): Pair<android.view.ViewGroup, SurfaceEntry>? =
+        map.entries.reversed().maxByOrNull { it.value.priority }?.let { it.key to it.value }
 
     @Synchronized
-    fun isActiveHostContainer(appWidgetId: Int, container: android.view.ViewGroup): Boolean {
-        val map = hostContainers[appWidgetId] ?: return true
-        val last = map.keys.lastOrNull() ?: return true
-        return last === container
+    fun registerHostContainer(
+        appWidgetId: Int,
+        container: android.view.ViewGroup,
+        priority: Int,
+        reattach: () -> Unit
+    ) {
+        hostContainers.getOrPut(appWidgetId) { LinkedHashMap() }[container] = SurfaceEntry(priority, reattach)
     }
 
+    /** True only if this container is the highest-priority registered surface. */
     @Synchronized
-    fun promoteHostContainer(appWidgetId: Int, container: android.view.ViewGroup) {
-        val map = hostContainers[appWidgetId] ?: return
-        val cb = map.remove(container) ?: return
-        map[container] = cb
+    fun claimHostContainer(appWidgetId: Int, container: android.view.ViewGroup, priority: Int): Boolean {
+        val map = hostContainers.getOrPut(appWidgetId) { LinkedHashMap() }
+        val entry = map[container] ?: return false
+        val active = activeEntry(map)
+        // A lower-priority surface (e.g. SetupScreen behind the mask) must NEVER steal
+        // the shared AppWidgetHostView on a DataStore emission or recomposition.
+        if (active != null && active.first !== container && priority < active.second.priority) return false
+        // Move to the end so equal-priority surfaces prefer the most recently composed one.
+        map.remove(container)
+        map[container] = entry
+        return true
     }
 
     @Synchronized
     fun unregisterHostContainer(appWidgetId: Int, container: android.view.ViewGroup) {
         val map = hostContainers[appWidgetId] ?: return
-        map.remove(container)
-        val reattach = map.values.lastOrNull()
-        if (reattach != null) reattach() else hostContainers.remove(appWidgetId)
+        map.remove(container) ?: return
+        val next = activeEntry(map)
+        if (next != null) {
+            next.second.reattach()
+        } else {
+            hostContainers.remove(appWidgetId)
+        }
     }
 
     @Synchronized

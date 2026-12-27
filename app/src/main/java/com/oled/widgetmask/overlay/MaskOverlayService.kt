@@ -162,6 +162,7 @@ class MaskOverlayService : LifecycleService(), SavedStateRegistryOwner, ViewMode
                                     WidgetHostSurface(
                                         hostManager = hostManager,
                                         hostView = hostView,
+                                        surfacePriority = WidgetHostManager.SURFACE_PRIORITY_OVERLAY,
                                         modifier = Modifier
                                             .align(Alignment.TopStart)
                                             .requiredSize(baseWidth.dp, baseHeight.dp)

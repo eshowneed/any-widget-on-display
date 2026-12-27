@@ -1,6 +1,17 @@
 # PROGRESS
 
-## v41 Pixel-skip widget flicker/disappear fix (2026-12-27) — CI GREEN + APK READY (LATEST)
+## v42 Shared host-view ownership fix (2026-12-27) — LOCAL, PUSH/CI PENDING
+- User report after v41: "now the issue is fixed when the pixel skip is active, but when it is deactivated the issue is there somtimes while scrolling the widgets flashes or disappears".
+- Root cause (real, independent of pixel skip): `AppWidgetHost` keeps one shared `AppWidgetHostView` per `appWidgetId`, and `WidgetHostSurface` decided ownership by "whichever surface last ran `update` wins". `MainActivity`'s `SetupScreen` stays composed behind `MaskActivity` and subscribes to the same `MaskPrefsRepo.flow`. Every scroll wrote `mask_scroll_y` to DataStore (one write per scroll frame), which recomposed the background `SetupScreen` previews; their `WidgetHostSurface.update` promoted those stopped-activity containers to active and called `reattachHostView`, **stealing the shared host view out of the mask**. MaskActivity later recomposed and stole it back → flash / vanish / return "after a while or if I scroll". Pixel skip on changed frame timing enough to hide the race, not fix it.
+- Fix:
+  - `widget/WidgetHostManager.kt`: added `SURFACE_PRIORITY_SETUP=1`, `OVERLAY=2`, `MASK=3`; `hostContainers` stores `SurfaceEntry(priority, reattach)`; `claimHostContainer` only lets a container own the view when its priority >= the current active surface's priority (highest priority wins, most-recent breaks ties); `unregisterHostContainer` reattaches to the highest-priority remaining surface on exit.
+  - `widget/WidgetHostSurface.kt`: new `surfacePriority` param (default SETUP), calls `registerHostContainer`/`claimHostContainer` and only reattaches/updates when it owns the view.
+  - `MaskActivity.kt`: passes `SURFACE_PRIORITY_MASK`; scroll persistence now uses `sample(200L)` (max 1 DataStore write per 200ms) with a `NonCancellable` final flush on exit instead of one write per scroll frame.
+  - `overlay/MaskOverlayService.kt`: passes `SURFACE_PRIORITY_OVERLAY`.
+  - `app/build.gradle.kts`: `versionCode 42`, `versionName 1.28-widget-ownership-fix`.
+- Pending: push to GitHub `main`, green CI, download APK, report local path + SHA256; device verification of scrolling with pixel skip off/on.
+
+## v41 Pixel-skip widget flicker/disappear fix (2026-12-27) — CI GREEN + APK READY (PREVIOUS)
 - User report: "the widgets in the mask flashs then desapears and after a while returns (if i scroll or if i let it for a while), but when i deavtivated the pixel skip the issue is gone".
 - Root cause: `PixelSkipOverlay.kt` drew a native `BitmapShader` (`Paint` + `nativeCanvas.drawRect`) across the entire scrollable canvas `Box` (up to thousands of dp tall) on top of `AndroidView`-hosted `AppWidgetHostView`s. On some OEM HWUI/GPU stacks a tiled shader over an oversized canvas triggers layer/FBO glitches that blank sibling `AndroidView` layers until an invalidation (scroll or the ~90s burn-in nudge).
 - Fix:
@@ -9,7 +20,7 @@
   - `app/build.gradle.kts`: `versionCode 41`, `versionName 1.27-pixel-skip-fix`.
 - Pushed commit `baa91d4` to `main`; CI run **#213** (`52123304763`) **GREEN** (includes `Verify APK signing certificate`, pinned cert unchanged from v40).
 - Local APK (give to user for testing): `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.27-pixel-skip-fix-v41-run213.apk` (SHA256 `EEB0C23AB18F30EE45E4A12ACEA5DF6011C1182A1B4C37ACBAA170B3C555DBC6`, size 16620604). Copy at `latest-apk\app-debug.apk`.
-- Pending: on-device verification that widgets no longer flash/vanish with pixel skip enabled (try 25%/50%).
+- Device feedback: pixel skip ON now stable, but with pixel skip OFF widgets still flash/vanish during scrolling → real root cause was the shared host-view ownership race fixed in v42 below.
 
 ## v39/v40 Crop Sliders Left/Top vs Width/Height (2026-12-26) — CI GREEN + DEVICE CHECKED (PREVIOUS)
 - User report: "the crop slides left and width do the same thing, and the top and height do the same thing !"
