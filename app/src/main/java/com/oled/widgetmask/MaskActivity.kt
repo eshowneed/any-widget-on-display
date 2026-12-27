@@ -400,6 +400,8 @@ private fun MaskScreen(
     }
 
     LaunchedEffect(widgets.map { it.id to it.visible }) {
+        // Wait for prefs before validating focus selection (initial emission has widgets = empty).
+        if (p == null) return@LaunchedEffect
         if (selectedId != null && widgets.none { it.id == selectedId && it.visible }) selectedId = null
         if (visibleWidgets.isEmpty()) editMode = false
     }
@@ -455,14 +457,17 @@ private fun MaskScreen(
     LaunchedEffect(p != null, focusWidgetId) {
         val pref = p ?: return@LaunchedEffect
         if (restoredScroll) return@LaunchedEffect
-        val focus = focusWidgetId?.let { id -> pref.widgets.firstOrNull { it.id == id } }
+        val focus = focusWidgetId?.let { id -> pref.widgets.firstOrNull { it.id == id && it.visible } }
         if (focus != null) {
-            // Only scroll to the requested widget; do not open/alter the mask editor panel.
+            // Scroll to the requested widget AND select it (blue frame + corner handles)
+            // so the user can tell which widget it is among the others.
             val target = with(density) { (focus.offsetYDp.dp.toPx() - 80.dp.toPx()).roundToInt().coerceAtLeast(0) }
             withTimeoutOrNull(1000L) {
                 snapshotFlow { scrollState.maxValue }.first { it >= target }
             }
             scrollState.scrollTo(target.coerceIn(0, scrollState.maxValue))
+            selectedId = focus.id
+            editMode = true
         } else {
             val target = pref.maskScrollY
             if (target > 0) {

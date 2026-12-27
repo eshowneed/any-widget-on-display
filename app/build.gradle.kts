@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 43
-        versionName = "1.29-card-preview-controls"
+        versionCode = 44
+        versionName = "1.30-centered-preview-focus"
 
         vectorDrawables {
             useSupportLibrary = true
