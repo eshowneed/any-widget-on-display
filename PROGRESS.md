@@ -1,19 +1,21 @@
 # PROGRESS
 
-## v45 Photo Editor Panel UX + Transform/Look Controls (2026-12-27) — PUSHING TO CI
+## v45 Photo Editor Panel UX + Transform/Look Controls (2026-12-27) — CI GREEN + APK READY (LATEST)
 - User request: improve the mask editor panel to be more user-friendly (with icons) and provide more photo-editor-style control over the widget.
 - Changes:
-  - `widget/MaskPrefs.kt`: added backward-compatible photo-editor fields on `MaskWidget` (parsed/encoded in JSON with defaults preserving existing widgets): `opacity` (0.1..1, default 1f), `rotationDeg` (-180..180, default 0f), `flipX`/`flipY` (default false), `cornerRadiusDp` (0..48, default 0f).
+  - `widget/MaskPrefs.kt`: added backward-compatible photo-editor fields on `MaskWidget` (parsed/encoded in JSON with defaults preserving existing widgets): `opacity` (0.1..1, default 1f), `rotationDeg` (‑180..180, default 0f), `flipX`/`flipY` (default false), `cornerRadiusDp` (0..48, default 0f).
   - `MaskActivity.kt`:
-    - `MaskWidgetItem` renders `opacity` (`alpha`), `rotationDeg` (`rotationZ`), `cornerRadiusDp` (`RoundedCornerShape` clip + matching border), and `flipX`/`flipY` on the inner host-view wrapper (so overlay caption text is never mirrored). Drag deltas are rotated back to screen coordinates when `rotationDeg != 0f` so moving a rotated widget always tracks the finger.
+    - `MaskWidgetItem` renders `opacity` (`alpha`), `rotationDeg` (`rotationZ`), `cornerRadiusDp` (`RoundedCornerShape` clip + matching border), and `flipX`/`flipY` on the inner host-view wrapper (so overlay caption text is never mirrored). Drag deltas are rotated back to screen coordinates when `rotationDeg ≠ 0f` so moving a rotated widget always tracks the finger.
     - Redesigned `MaskEditorPanel`: draggable header with `DragIndicator`, live dimensions/zoom/opacity readout, **collapse/expand chevron** to peek at the widget without closing, and `Done` pill with check icon.
-    - 4 icon+label tabs: **Crop** (icon aspect presets `Full`/`1:1`/`16:9`/`4:3` + icon sliders), **Transform** (Zoom slider + `-`/`100%`/`+` + `Frame`/`Content` scale chips + Rotate slider + `-90°`/`0°`/`+90°` + `Flip H`/`Flip V` + viewport `Center H`/`Center V` align), **Look** (Opacity & Corner Radius sliders + Background & richer Text/Icon tint swatches with checkmark/clear icons), **Text** (iconized `OutlinedTextField` with inline clear, Size slider, `Center`/`Clear` chips, richer color dots).
-    - Bottom icon action bar: `Undo`, `Reset` (resets new fields too), `Help`, `Refresh` (spinner while refreshing), `Remove`.
+    - 4 icon+label tabs: **Crop** (icon aspect presets `Full`/`1:1`/`16:9`/`4:3` + icon sliders), **Transform** (Zoom slider + ‑/100%/+ chips + Frame/Content scale chips + Rotate slider + ‑90°/0°/+90° + Flip H/V + viewport `Center H`/`Center V` align), **Look** (Opacity & Corner‑Radius sliders + Background & richer Text/Icon tint swatches with checkmark/clear icons), **Text** (iconized `OutlinedTextField` with inline clear, Size slider, `Center`/`Clear` chips, richer color dots).
+    - Bottom icon action bar: `Undo`, `Reset` (resets all new fields too), `Help`, `Refresh` (spinner while refreshing), `Remove`.
     - Updated `MaskToolLegend` copy.
   - `overlay/MaskOverlayService.kt` & `SetupScreen.kt`: applied `opacity`, `rotationDeg`, `flipX`/`flipY`, and `cornerRadiusDp` for rendering parity.
   - `app/build.gradle.kts`: `versionCode 45`, `versionName 1.31-photo-editor-ux`.
   - Zero extra battery drain (static GPU `graphicsLayer` properties only; `opacity` dimming can save OLED power).
 - Status: syncing to temp git clone and pushing to `main` for CI build.
+- Local APK (give to user for testing): `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.31-photo-editor-ux-v45-run221.apk` (SHA256 `F7F3AECE996BCD7AB5A247D67BADC066323ED57E2484DD04C46F65FB043E1D18`, size 16587840). Copy at `latest-apk\app-debug.apk`.
+- Pending: on-device verification of rotate/flip/opacity, collapse/expand, preset chips, and update-over-existing-install.
 
 ## v42 Shared host-view ownership fix (2026-12-27) — CI GREEN + APK READY (PREVIOUS)
 - User report after v41: "now the issue is fixed when the pixel skip is active, but when it is deactivated the issue is there somtimes while scrolling the widgets flashes or disappears".
