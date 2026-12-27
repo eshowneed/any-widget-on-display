@@ -531,10 +531,13 @@ private fun MaskScreen(
                     }
                 }
 
-                // OLED power saver: black dither mask over the whole display.
-                PixelSkipOverlay(percent = p?.pixelSkipPercent ?: 0)
             }
         }
+
+        // OLED power saver: screen-level black dither mask over the visible viewport only.
+        // Kept outside the scrollable canvas (which can be thousands of dp tall) so no
+        // oversized shader/layer is drawn over sibling AppWidgetHostViews.
+        PixelSkipOverlay(percent = p?.pixelSkipPercent ?: 0)
 
         // Handles and tool icons live outside the clipped scroll container so the
         // widget itself may bleed past screen edges while controls stay reachable.

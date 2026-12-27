@@ -1,6 +1,15 @@
 # PROGRESS
 
-## v39/v40 Crop Sliders Left/Top vs Width/Height (2026-12-26) — CI GREEN + DEVICE CHECKED (LATEST)
+## v41 Pixel-skip widget flicker/disappear fix (2026-12-27) — LOCAL, PUSH/CI PENDING
+- User report: "the widgets in the mask flashs then desapears and after a while returns (if i scroll or if i let it for a while), but when i deavtivated the pixel skip the issue is gone".
+- Root cause: `PixelSkipOverlay.kt` drew a native `BitmapShader` (`Paint` + `nativeCanvas.drawRect`) across the entire scrollable canvas `Box` (up to thousands of dp tall) on top of `AndroidView`-hosted `AppWidgetHostView`s. On some OEM HWUI/GPU stacks a tiled shader over an oversized canvas triggers layer/FBO glitches that blank sibling `AndroidView` layers until an invalidation (scroll or the ~90s burn-in nudge).
+- Fix:
+  - `ui/PixelSkipOverlay.kt`: removed `BitmapShader`/`Paint`/`nativeCanvas`; builds a pre-tiled 128x128 `ImageBitmap` (16x16 repeats of the same 8x8 Bayer pattern) and draws it with plain `drawImage(tile, topLeft = Offset(...))` blits.
+  - `MaskActivity.kt`: moved `PixelSkipOverlay` out of the tall scroll-content `Box` into the viewport-level `BoxWithConstraints`, so it covers only the visible screen (no scrolling with content, no oversized draw area). Editor handles/panel still draw above it.
+  - `app/build.gradle.kts`: `versionCode 41`, `versionName 1.27-pixel-skip-fix`.
+- Pending: push to GitHub `main` via bundled git clone, confirm green CI, download APK to `latest-apk`, report exact local path + SHA256; on-device verification still needed.
+
+## v39/v40 Crop Sliders Left/Top vs Width/Height (2026-12-26) — CI GREEN + DEVICE CHECKED (PREVIOUS)
 - User report: "the crop slides left and width do the same thing, and the top and height do the same thing !"
 - Root cause: in `Frame only` (`scaleContent=false`, the default for most widgets), `computeWidgetTransform` used a fixed scale `nativeScaleCap` regardless of `cropW`/`cropH`, so both Left (`cropX`) and Width (`cropWidth`) only shifted `translationX` (Width at half sensitivity) — neither zoomed. Same for Top/Height on Y. Also Left/Top sliders had hardcoded `0..0.98` range even when cropWidth > 0.02, causing thumb snap-back/clamping.
 - Fix:
