@@ -1,6 +1,6 @@
 # PROGRESS
 
-## v42 Shared host-view ownership fix (2026-12-27) — LOCAL, PUSH/CI PENDING
+## v42 Shared host-view ownership fix (2026-12-27) — CI GREEN + APK READY (LATEST)
 - User report after v41: "now the issue is fixed when the pixel skip is active, but when it is deactivated the issue is there somtimes while scrolling the widgets flashes or disappears".
 - Root cause (real, independent of pixel skip): `AppWidgetHost` keeps one shared `AppWidgetHostView` per `appWidgetId`, and `WidgetHostSurface` decided ownership by "whichever surface last ran `update` wins". `MainActivity`'s `SetupScreen` stays composed behind `MaskActivity` and subscribes to the same `MaskPrefsRepo.flow`. Every scroll wrote `mask_scroll_y` to DataStore (one write per scroll frame), which recomposed the background `SetupScreen` previews; their `WidgetHostSurface.update` promoted those stopped-activity containers to active and called `reattachHostView`, **stealing the shared host view out of the mask**. MaskActivity later recomposed and stole it back → flash / vanish / return "after a while or if I scroll". Pixel skip on changed frame timing enough to hide the race, not fix it.
 - Fix:
@@ -9,7 +9,9 @@
   - `MaskActivity.kt`: passes `SURFACE_PRIORITY_MASK`; scroll persistence now uses `sample(200L)` (max 1 DataStore write per 200ms) with a `NonCancellable` final flush on exit instead of one write per scroll frame.
   - `overlay/MaskOverlayService.kt`: passes `SURFACE_PRIORITY_OVERLAY`.
   - `app/build.gradle.kts`: `versionCode 42`, `versionName 1.28-widget-ownership-fix`.
-- Pending: push to GitHub `main`, green CI, download APK, report local path + SHA256; device verification of scrolling with pixel skip off/on.
+- Pushed commit `8a85ee8` to `main`; CI run **#215** (`52126044726`) **GREEN** (same pinned signing cert).
+- Local APK (give to user for testing): `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.28-widget-ownership-fix-v42-run215.apk` (SHA256 `432D801938E27CEE8AEDF89FA498DFFE3C133393489B26F4EAF339B5FE9B1CD6`, size 16620616). Copy at `latest-apk\app-debug.apk`.
+- Pending: on-device verification of scrolling with pixel skip OFF and ON; confirm widgets stay visible and no flicker/vanish.
 
 ## v41 Pixel-skip widget flicker/disappear fix (2026-12-27) — CI GREEN + APK READY (PREVIOUS)
 - User report: "the widgets in the mask flashs then desapears and after a while returns (if i scroll or if i let it for a while), but when i deavtivated the pixel skip the issue is gone".
