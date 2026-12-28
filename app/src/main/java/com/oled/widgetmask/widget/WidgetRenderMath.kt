@@ -77,3 +77,17 @@ fun MaskWidget.displayFrameSize(): Pair<Float, Float> {
     val zoom = maskZoom.coerceIn(0.5f, 3f)
     return (widthDp * zoom).coerceIn(80f, 1400f) to (heightDp * zoom).coerceIn(60f, 1400f)
 }
+
+/**
+ * Valid displayed frame bounds (dp) for the given zoom, matching [displayFrameSize]
+ * and persisted widthDp (80..1200) / heightDp (60..1200) limits so drag/resize
+ * commit values always match what prefs emit (no snap-back or stuck drag frames).
+ */
+fun displayFrameBounds(zoom: Float): FloatArray {
+    val z = zoom.coerceIn(0.5f, 3f)
+    val minW = maxOf(80f, 120f * z)
+    val maxW = minOf(1400f, 1200f * z)
+    val minH = maxOf(60f, 80f * z)
+    val maxH = minOf(1400f, 1200f * z)
+    return floatArrayOf(minW, maxW, minH, maxH)
+}

@@ -1,6 +1,26 @@
 # PROGRESS
 
-## v46 Preview whole-view centering for long/big widgets (2026-12-28) — CI GREEN + APK READY (LATEST)
+## v47 Mask selection frame & corner handles fix (2026-12-28) — IN PROGRESS (BUILDING)
+- User report: "the frame around the widget in the mask and its handles in the corners arent working great, it has some issues and it gets out of controle in some situations, improve it".
+- Root causes found in `MaskActivity.kt` & `WidgetRenderMath.kt`:
+  1. Corner handles ignored `rotationDeg` (floated at unrotated axis-aligned corners and applied raw screen-space drag deltas, sliding the opposite corner wildly when resizing a rotated widget).
+  2. Size bounds mismatch: `cornerGeometry` allowed `120*z..1200*z` / `80*z..1200*z` while `displayFrameSize()` clamped to `80..1400` / `60..1400`, so at high/low zoom `dragFrames` never matched persisted prefs and stayed permanently stuck/desynced.
+  3. Delayed DataStore emissions could clear `dragFrames` mid-drag because active drag gestures weren't tracked.
+  4. Selection border lived inside `MaskWidgetItem` (faded with `opacity` and clipped by `cornerRadiusDp`).
+  5. Small 26dp solid square handles sat inside corners covering content and piled up in a screen corner when scrolled off-screen.
+- Fix:
+  - `widget/WidgetRenderMath.kt`: added `displayFrameBounds(zoom)` shared by `cornerGeometry`, `onResize`, and `displayFrameSize()`.
+  - `MaskActivity.kt`:
+    - Added `activeDragIds` so `LaunchedEffect` never clears `dragFrames` mid-gesture; added finite-value guards on move/resize.
+    - Body drag uses `pointerInput(widget.id)` with `rememberUpdatedState` so rotation changes never cancel an in-flight drag.
+    - Moved selection border to `MaskSelectionOverlay` (always 100% opaque, dark outer halo + blue/green border, aligned with `rotationZ = rotDeg`).
+    - Rotation-aware `cornerGeometry`: converts screen-space drag delta into widget-local frame and pins the opposite corner in world space at every angle.
+    - Placed handles at exact rotated corner positions, hidden when widget bounding box is scrolled off-screen, clamped gently to viewport when partially visible so oversized widgets stay shrinkable.
+    - Upgraded handles to crisp rotated L-brackets with dark halo + vertex dot inside 48dp touch targets; added live `W × H` pill badge while resizing.
+  - `app/build.gradle.kts`: bumped `versionCode = 47`, `versionName = "1.33-frame-handles-fix"`.
+- Status: pushing to `origin main` for CI build.
+
+## v46 Preview whole-view centering for long/big widgets (2026-12-28) — CI GREEN + APK READY (PREVIOUS)
 - User report on v45: "the widget view didnt centered the mask view nor the original widget, and i want the preview show the whole view whether the mask view or the original. note: it works good for small widgets but it didnt for long or big ones".
 - Root causes in `SetupScreen.WidgetPreview`:
   1. MASK VIEW fitted the entire *mask frame* (including empty black margins) into the card box, so for long/big widgets the actual widget content became small and visually pushed aside; rotated frames were also clipped by the card box.

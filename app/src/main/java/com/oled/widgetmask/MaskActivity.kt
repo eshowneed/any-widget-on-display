@@ -14,6 +14,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -96,6 +97,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,8 +110,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -129,6 +136,7 @@ import com.oled.widgetmask.widget.MaskWidget
 import com.oled.widgetmask.widget.WidgetHostManager
 import com.oled.widgetmask.widget.WidgetHostSurface
 import com.oled.widgetmask.widget.computeWidgetTransform
+import com.oled.widgetmask.widget.displayFrameBounds
 import com.oled.widgetmask.widget.displayFrameSize
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -325,9 +333,13 @@ private fun MaskScreen(
     // Local drag geometry shared by the widget frame and the viewport-clamped handles.
     // Kept until prefs catch up after commit to avoid snap-back/jump on release.
     val dragFrames = remember { mutableStateMapOf<Long, FloatArray>() }
+    // Tracks which widgets have an active touch drag/resize so stale DataStore emissions
+    // never wipe dragFrames mid-gesture.
+    val activeDragIds = remember { mutableStateMapOf<Long, Boolean>() }
     // Clear a pending drag frame once prefs have caught up (prevents jump-back on release).
-    LaunchedEffect(widgets, dragFrames.size) {
+    LaunchedEffect(widgets, dragFrames.size, activeDragIds.size) {
         val toClear = dragFrames.keys.filter { id ->
+            if (activeDragIds[id] == true) return@filter false
             val w = widgets.firstOrNull { it.id == id } ?: return@filter true
             val f = dragFrames[id] ?: return@filter true
             val (fw, fh) = w.displayFrameSize()
@@ -369,31 +381,39 @@ private fun MaskScreen(
         onMove = { nx, ny ->
             // Commit absolute target position, not a delta: a stale dragFrame or in-flight
             // prefs write could otherwise double-apply the move and snap the frame back.
+            if (!nx.isFinite() || !ny.isFinite()) return@MaskWidgetActions
             val px = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
             val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
-            val committed = floatArrayOf(px, py, widget.displayFrameSize().first, widget.displayFrameSize().second)
-            dragFrames[widget.id] = committed
+            val curFrame = dragFrames[widget.id]
+            val fw = curFrame?.get(2) ?: widget.displayFrameSize().first
+            val fh = curFrame?.get(3) ?: widget.displayFrameSize().second
+            dragFrames[widget.id] = floatArrayOf(px, py, fw, fh)
             pushUndo(widget)
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) {
                     it.copy(offsetXDp = px, offsetYDp = py)
                 }
                 // Do NOT clear on a timer: if prefs emission is slow, clearing causes a snap-back.
-                // LaunchedEffect(widgets, dragFrames.size) clears when persisted values match.
+                // LaunchedEffect(widgets, dragFrames.size, activeDragIds.size) clears when persisted values match.
             }
         },
         onResize = { nx, ny, nw, nh, zoomAtStart ->
+            if (!nx.isFinite() || !ny.isFinite() || !nw.isFinite() || !nh.isFinite() || !zoomAtStart.isFinite()) {
+                return@MaskWidgetActions
+            }
             val z = zoomAtStart.coerceIn(0.5f, 3f)
+            val bounds = displayFrameBounds(z)
             val px = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
             val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
-            // Convert displayed frame back to settings size (rounded), then mirror the exact
-            // displayed frame that prefs will produce so release never snaps.
-            val sw = (nw / z).coerceIn(120f, 1200f).roundToInt()
-            val sh = (nh / z).coerceIn(80f, 1200f).roundToInt()
-            // Mirror the exact frame that prefs will produce (rounded dp * zoom) so release
-            // doesn't jump; LaunchedEffect clears when persisted values match.
-            val committed = floatArrayOf(px, py, sw * z, sh * z)
-            dragFrames[widget.id] = committed
+            // Use the exact same bounds as displayFrameSize() so committed dragFrames
+            // always converge with persisted prefs at every zoom level.
+            val clampedW = nw.coerceIn(bounds[0], bounds[1])
+            val clampedH = nh.coerceIn(bounds[2], bounds[3])
+            val sw = (clampedW / z).coerceIn(80f, 1200f).roundToInt()
+            val sh = (clampedH / z).coerceIn(60f, 1200f).roundToInt()
+            val committedW = (sw * z).coerceIn(80f, 1400f)
+            val committedH = (sh * z).coerceIn(60f, 1400f)
+            dragFrames[widget.id] = floatArrayOf(px, py, committedW, committedH)
             pushUndo(widget)
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) {
@@ -596,6 +616,10 @@ private fun MaskScreen(
                                     if (frame == null) dragFrames.remove(widget.id)
                                     else dragFrames[widget.id] = frame
                                 },
+                                onDragActiveChange = { active ->
+                                    if (active) activeDragIds[widget.id] = true
+                                    else activeDragIds.remove(widget.id)
+                                },
                                 onSelect = {
                                     selectedId = widget.id
                                     editMode = true
@@ -627,6 +651,10 @@ private fun MaskScreen(
                     onDragFrameChange = { frame ->
                         if (frame == null) dragFrames.remove(selectedWidget.id)
                         else dragFrames[selectedWidget.id] = frame
+                    },
+                    onDragActiveChange = { active ->
+                        if (active) activeDragIds[selectedWidget.id] = true
+                        else activeDragIds.remove(selectedWidget.id)
                     },
                     nudgeX = smoothNudgeX.value,
                     nudgeY = smoothNudgeY.value,
@@ -760,6 +788,7 @@ private fun BoxScope.MaskWidgetItem(
     nudgeY: Float,
     dragFrame: FloatArray?,
     onDragFrameChange: (FloatArray?) -> Unit,
+    onDragActiveChange: (Boolean) -> Unit,
     onSelect: () -> Unit,
     onExitMask: () -> Unit,
     refreshNonce: Int = 0,
@@ -814,6 +843,14 @@ private fun BoxScope.MaskWidgetItem(
     // crop region (or full widget) into this exact frame, so editor selection == mask/preview.
     val radiusDp = widget.cornerRadiusDp.coerceIn(0f, 48f)
     val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
+    val latestWidget by rememberUpdatedState(widget)
+    val latestDragFrame by rememberUpdatedState(dragFrame)
+    val latestFrameW by rememberUpdatedState(frameWidthDp)
+    val latestFrameH by rememberUpdatedState(frameHeightDp)
+    val latestRotDeg by rememberUpdatedState(rotDeg)
+    val latestOnDragFrameChange by rememberUpdatedState(onDragFrameChange)
+    val latestOnDragActiveChange by rememberUpdatedState(onDragActiveChange)
+    val latestActions by rememberUpdatedState(actions)
     Box(
         modifier = Modifier
             .align(Alignment.TopStart)
@@ -823,10 +860,6 @@ private fun BoxScope.MaskWidgetItem(
                 alpha = widget.opacity.coerceIn(0.1f, 1f)
                 rotationZ = rotDeg
             }
-            .then(
-                if (selected) Modifier.border(2.dp, Color(0xFF4A90E2), RoundedCornerShape(radiusDp.coerceAtLeast(4f).dp))
-                else Modifier
-            )
             .then(
                 if (radiusDp > 0f) Modifier.clip(RoundedCornerShape(radiusDp.dp))
                 else Modifier.clipToBounds()
@@ -884,48 +917,63 @@ private fun BoxScope.MaskWidgetItem(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(widget.id, rotDeg) {
+                        .pointerInput(widget.id) {
                             var start: FloatArray? = null
                             var accDx = 0f
                             var accDy = 0f
-                            val rad = Math.toRadians(rotDeg.toDouble())
-                            val cosR = cos(rad).toFloat()
-                            val sinR = sin(rad).toFloat()
+                            var cosR = 1f
+                            var sinR = 0f
                             detectDragGestures(
                                 onDragStart = {
+                                    val w = latestWidget
+                                    val df = latestDragFrame
+                                    val rad = Math.toRadians(latestRotDeg.toDouble())
+                                    cosR = cos(rad).toFloat()
+                                    sinR = sin(rad).toFloat()
                                     // Baseline must ignore burn-in nudge; nudge is applied at render
                                     // time and must NOT be baked into persisted offsets (causes drift/jump).
-                                    start = floatArrayOf(dragFrame?.get(0) ?: widget.offsetXDp, dragFrame?.get(1) ?: widget.offsetYDp, frameWidthDp, frameHeightDp)
+                                    start = floatArrayOf(
+                                        df?.get(0) ?: w.offsetXDp,
+                                        df?.get(1) ?: w.offsetYDp,
+                                        df?.get(2) ?: latestFrameW,
+                                        df?.get(3) ?: latestFrameH
+                                    )
                                     accDx = 0f; accDy = 0f
-                                    onDragFrameChange(start)
+                                    latestOnDragActiveChange(true)
+                                    latestOnDragFrameChange(start)
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
+                                    val s = start ?: return@detectDragGestures
                                     val lx = with(density) { dragAmount.x.toDp().value }
                                     val ly = with(density) { dragAmount.y.toDp().value }
+                                    if (!lx.isFinite() || !ly.isFinite()) return@detectDragGestures
                                     // Map rotated local drag back to screen/world coordinates so
                                     // moving a rotated widget always tracks the finger.
                                     accDx += lx * cosR - ly * sinR
                                     accDy += lx * sinR + ly * cosR
-                                    val s = start ?: return@detectDragGestures
-                                    onDragFrameChange(floatArrayOf(s[0] + accDx, s[1] + accDy, s[2], s[3]))
+                                    val nx = (s[0] + accDx).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                    val ny = (s[1] + accDy).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                    latestOnDragFrameChange(floatArrayOf(nx, ny, s[2], s[3]))
                                 },
                                 onDragEnd = {
                                     val s = start
+                                    latestOnDragActiveChange(false)
                                     if (s != null && (accDx != 0f || accDy != 0f)) {
                                         val nx = (s[0] + accDx).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                                         val ny = (s[1] + accDy).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                                         // Commit the displayed position directly so prefs and
                                         // dragFrame match exactly (no post-release jump).
-                                        onDragFrameChange(floatArrayOf(nx, ny, s[2], s[3]))
-                                        actions.onMove(nx, ny)
+                                        latestOnDragFrameChange(floatArrayOf(nx, ny, s[2], s[3]))
+                                        latestActions.onMove(nx, ny)
                                     } else {
-                                        onDragFrameChange(null)
+                                        latestOnDragFrameChange(null)
                                     }
                                     start = null
                                 },
                                 onDragCancel = {
-                                    onDragFrameChange(null)
+                                    latestOnDragActiveChange(false)
+                                    latestOnDragFrameChange(null)
                                     start = null
                                 }
                             )
@@ -1029,6 +1077,7 @@ private fun BoxScope.MaskSelectionOverlay(
     widget: MaskWidget,
     dragFrame: FloatArray?,
     onDragFrameChange: (FloatArray?) -> Unit,
+    onDragActiveChange: (Boolean) -> Unit,
     nudgeX: Float,
     nudgeY: Float,
     viewportWidthDp: Float,
@@ -1040,45 +1089,126 @@ private fun BoxScope.MaskSelectionOverlay(
 ) {
     val density = LocalDensity.current
     val zoom = widget.maskZoom.coerceIn(0.5f, 3f)
+    val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
+    val rad = Math.toRadians(rotDeg.toDouble())
+    val cosR = cos(rad).toFloat()
+    val sinR = sin(rad).toFloat()
     val frame = activeFrame(widget, dragFrame, nudgeX, nudgeY)
     val xVis = frame[0]
     val yVis = frame[1] - scrollYDp
     val fw = frame[2]
     val fh = frame[3]
-    val handleDp = 26f
+    val centerX = xVis + fw / 2f
+    val centerY = yVis + fh / 2f
+    val touchDp = 48f
+    val halfTouch = touchDp / 2f
+    val edgePad = 14f
+    val accentBlue = Color(0xFF4A90E2)
+    val activeGreen = Color(0xFF7CFFB2)
+
+    var resizingCorner by remember(widget.id) { mutableIntStateOf(0) }
 
     val latestWidget by rememberUpdatedState(widget)
     val latestDragFrame by rememberUpdatedState(dragFrame)
     val latestZoom by rememberUpdatedState(zoom)
+    val latestRotDeg by rememberUpdatedState(rotDeg)
     val latestOnDragFrameChange by rememberUpdatedState(onDragFrameChange)
+    val latestOnDragActiveChange by rememberUpdatedState(onDragActiveChange)
     val latestActions by rememberUpdatedState(actions)
 
-    fun cornerGeometry(s: FloatArray, dragZoom: Float, corner: Int, dx: Float, dy: Float): FloatArray {
+    // Keep the opposite corner anchored in world space at any rotation angle.
+    fun cornerGeometry(
+        s: FloatArray,
+        dragZoom: Float,
+        dragRotDeg: Float,
+        corner: Int,
+        dxScreen: Float,
+        dyScreen: Float
+    ): FloatArray {
         val sx = s[0]; val sy = s[1]; val sw = s[2]; val sh = s[3]
-        val minW = 120f * dragZoom; val maxW = 1200f * dragZoom
-        val minH = 80f * dragZoom; val maxH = 1200f * dragZoom
-        var nx = sx; var ny = sy; var nw = sw; var nh = sh
-        when (corner) {
-            1 -> { nw = (sw - dx).coerceIn(minW, maxW); nh = (sh - dy).coerceIn(minH, maxH); nx = sx + sw - nw; ny = sy + sh - nh }
-            2 -> { nw = (sw + dx).coerceIn(minW, maxW); nh = (sh - dy).coerceIn(minH, maxH); ny = sy + sh - nh }
-            3 -> { nw = (sw - dx).coerceIn(minW, maxW); nh = (sh + dy).coerceIn(minH, maxH); nx = sx + sw - nw }
-            else -> { nw = (sw + dx).coerceIn(minW, maxW); nh = (sh + dy).coerceIn(minH, maxH) }
-        }
+        val bounds = displayFrameBounds(dragZoom)
+        val minW = bounds[0]; val maxW = bounds[1]
+        val minH = bounds[2]; val maxH = bounds[3]
+        val r = Math.toRadians(dragRotDeg.toDouble())
+        val c = cos(r).toFloat()
+        val sn = sin(r).toFloat()
+        // Convert screen-space drag delta into the widget's local unrotated frame.
+        val lx = dxScreen * c + dyScreen * sn
+        val ly = -dxScreen * sn + dyScreen * c
+        val signX = if (corner == 1 || corner == 3) -1f else 1f
+        val signY = if (corner == 1 || corner == 2) -1f else 1f
+        val nw = (sw + signX * lx).coerceIn(minW, maxW)
+        val nh = (sh + signY * ly).coerceIn(minH, maxH)
+        // Pin opposite corner in world coordinates.
+        val cx0 = sx + sw / 2f
+        val cy0 = sy + sh / 2f
+        val ax = -signX * sw / 2f
+        val ay = -signY * sh / 2f
+        val anchorX = cx0 + ax * c - ay * sn
+        val anchorY = cy0 + ax * sn + ay * c
+        val dcx = signX * nw / 2f
+        val dcy = signY * nh / 2f
+        val cxNew = anchorX + dcx * c - dcy * sn
+        val cyNew = anchorY + dcx * sn + dcy * c
+        val nx = (cxNew - nw / 2f).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+        val ny = (cyNew - nh / 2f).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
         return floatArrayOf(nx, ny, nw, nh)
     }
 
+    fun rotatedCorner(signX: Float, signY: Float): Offset {
+        val lx = signX * fw / 2f
+        val ly = signY * fh / 2f
+        return Offset(
+            x = centerX + lx * cosR - ly * sinR,
+            y = centerY + lx * sinR + ly * cosR
+        )
+    }
+
+    // Crisp selection border rendered outside opacity/clip so it is always visible and
+    // aligned with the rotated corner handles even when opacity is low or corners are rounded.
+    val isResizing = resizingCorner != 0
+    val frameColor = if (isResizing) activeGreen else accentBlue
+    val frameRadius = widget.cornerRadiusDp.coerceIn(0f, 48f)
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(xVis.dp.roundToPx(), yVis.dp.roundToPx()) }
+            .size(fw.dp, fh.dp)
+            .graphicsLayer { rotationZ = rotDeg }
+            .border(3.5.dp, Color.Black.copy(alpha = 0.55f), RoundedCornerShape(frameRadius.coerceAtLeast(2f).dp))
+            .border(2.dp, frameColor, RoundedCornerShape(frameRadius.coerceAtLeast(2f).dp))
+    )
+
+    // Compute rotated world positions of all 4 corners.
+    val corners = listOf(
+        1 to rotatedCorner(-1f, -1f),
+        2 to rotatedCorner(1f, -1f),
+        3 to rotatedCorner(-1f, 1f),
+        4 to rotatedCorner(1f, 1f)
+    )
+    // Only show handles when the widget's rotated bounding box overlaps the viewport
+    // (prevents 4 handles from piling up in a screen corner when scrolled far away).
+    val minBx = corners.minOf { it.second.x }
+    val maxBx = corners.maxOf { it.second.x }
+    val minBy = corners.minOf { it.second.y }
+    val maxBy = corners.maxOf { it.second.y }
+    val widgetVisible = maxBx >= 0f && minBx <= viewportWidthDp && maxBy >= 0f && minBy <= viewportHeightDp
+
     @Composable
-    fun cornerHandle(corner: Int, rawX: Float, rawY: Float) {
-        val cx = rawX.coerceIn(0f, (viewportWidthDp - handleDp).coerceAtLeast(0f))
-        val cy = rawY.coerceIn(0f, (viewportHeightDp - handleDp).coerceAtLeast(0f))
+    fun cornerHandle(corner: Int, pos: Offset) {
+        val isActive = resizingCorner == corner
+        val strokeColor = if (isActive) activeGreen else accentBlue
+        val clampedCx = pos.x.coerceIn(edgePad, (viewportWidthDp - edgePad).coerceAtLeast(edgePad))
+        val clampedCy = pos.y.coerceIn(edgePad, (viewportHeightDp - edgePad).coerceAtLeast(edgePad))
+        val signX = if (corner == 1 || corner == 3) -1f else 1f
+        val signY = if (corner == 1 || corner == 2) -1f else 1f
         Box(
             modifier = Modifier
-                .offset { IntOffset(cx.dp.roundToPx(), cy.dp.roundToPx()) }
-                .size(handleDp.dp)
-                .background(Color(0xFF4A90E2), RoundedCornerShape(4.dp))
+                .offset { IntOffset((clampedCx - halfTouch).dp.roundToPx(), (clampedCy - halfTouch).dp.roundToPx()) }
+                .size(touchDp.dp)
                 .pointerInput(widget.id, corner) {
                     var start: FloatArray? = null
                     var dragZoom = 1f
+                    var dragRot = 0f
                     var accDx = 0f
                     var accDy = 0f
                     detectDragGestures(
@@ -1086,22 +1216,31 @@ private fun BoxScope.MaskSelectionOverlay(
                             val w = latestWidget
                             val df = latestDragFrame
                             dragZoom = latestZoom
+                            dragRot = latestRotDeg
                             val baseW = df?.get(2) ?: w.displayFrameSize().first
                             val baseH = df?.get(3) ?: w.displayFrameSize().second
                             start = floatArrayOf(df?.get(0) ?: w.offsetXDp, df?.get(1) ?: w.offsetYDp, baseW, baseH)
                             accDx = 0f; accDy = 0f
+                            resizingCorner = corner
+                            latestOnDragActiveChange(true)
+                            latestOnDragFrameChange(start)
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
                             val s = start ?: return@detectDragGestures
-                            accDx += with(density) { dragAmount.x.toDp().value }
-                            accDy += with(density) { dragAmount.y.toDp().value }
-                            latestOnDragFrameChange(cornerGeometry(s, dragZoom, corner, accDx, accDy))
+                            val dx = with(density) { dragAmount.x.toDp().value }
+                            val dy = with(density) { dragAmount.y.toDp().value }
+                            if (!dx.isFinite() || !dy.isFinite()) return@detectDragGestures
+                            accDx += dx
+                            accDy += dy
+                            latestOnDragFrameChange(cornerGeometry(s, dragZoom, dragRot, corner, accDx, accDy))
                         },
                         onDragEnd = {
                             val s = start
+                            resizingCorner = 0
+                            latestOnDragActiveChange(false)
                             if (s != null && (accDx != 0f || accDy != 0f)) {
-                                val g = cornerGeometry(s, dragZoom, corner, accDx, accDy)
+                                val g = cornerGeometry(s, dragZoom, dragRot, corner, accDx, accDy)
                                 latestOnDragFrameChange(g)
                                 latestActions.onResize(g[0], g[1], g[2], g[3], dragZoom)
                             } else {
@@ -1109,16 +1248,76 @@ private fun BoxScope.MaskSelectionOverlay(
                             }
                             start = null
                         },
-                        onDragCancel = { latestOnDragFrameChange(null); start = null }
+                        onDragCancel = {
+                            resizingCorner = 0
+                            latestOnDragActiveChange(false)
+                            latestOnDragFrameChange(null)
+                            start = null
+                        }
                     )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .size(28.dp)
+                    .graphicsLayer { rotationZ = rotDeg }
+            ) {
+                val cX = size.width / 2f
+                val cY = size.height / 2f
+                val arm = 10.dp.toPx()
+                val dirX = -signX // points inward along X edge
+                val dirY = -signY // points inward along Y edge
+                val path = Path().apply {
+                    moveTo(cX + dirX * arm, cY)
+                    lineTo(cX, cY)
+                    lineTo(cX, cY + dirY * arm)
                 }
-        )
+                // Dark halo for contrast on bright/white widgets.
+                drawPath(
+                    path = path,
+                    color = Color.Black.copy(alpha = 0.78f),
+                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = path,
+                    color = strokeColor,
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawCircle(color = Color.Black.copy(alpha = 0.78f), radius = 4.2.dp.toPx(), center = Offset(cX, cY))
+                drawCircle(color = strokeColor, radius = 2.6.dp.toPx(), center = Offset(cX, cY))
+            }
+        }
     }
 
-    cornerHandle(1, xVis, yVis)
-    cornerHandle(2, xVis + fw - handleDp, yVis)
-    cornerHandle(3, xVis, yVis + fh - handleDp)
-    cornerHandle(4, xVis + fw - handleDp, yVis + fh - handleDp)
+    if (widgetVisible) {
+        corners.forEach { (id, pos) -> cornerHandle(id, pos) }
+    }
+
+    // Live dimension badge while dragging a corner handle.
+    if (isResizing) {
+        val badgeW = 96f
+        val badgeX = (centerX - badgeW / 2f).coerceIn(8f, (viewportWidthDp - badgeW - 8f).coerceAtLeast(8f))
+        val badgeY = (minBy - 36f).coerceIn(8f, (viewportHeightDp - 36f).coerceAtLeast(8f))
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(badgeX.dp.roundToPx(), badgeY.dp.roundToPx()) }
+                .widthIn(min = badgeW.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xE60A1018))
+                .border(1.dp, activeGreen, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "${fw.roundToInt()} × ${fh.roundToInt()}",
+                color = activeGreen,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
 
     // Movable photo-editor panel. Default position is bottom; drag the handle anywhere
     // so the panel never hides the widget being edited.
