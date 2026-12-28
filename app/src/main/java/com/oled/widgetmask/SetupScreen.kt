@@ -828,12 +828,14 @@ fun SetupScreen(
                             Text(if (showMaskHelp) "^" else "v", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim)
                         }
                         if (showMaskHelp) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "View: scroll; long-press a widget to edit. Edit: drag inside frame to move; drag any of the 4 corner squares to resize. Tool panel above/below the selected frame: Zoom (+ / - / Reset), Scale (Frame only / Scale content / Reset), Reload, Info (tap for a full icon guide), and red X to remove. Double-tap empty space to exit.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OledPalette.TextDim
-                            )
+                            Spacer(Modifier.height(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("• View Mode: Scroll to browse widgets; long-press any widget to enter edit mode.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                                Text("• Moving & Resizing: Drag inside the frame to move; drag any of the 4 corner handles to resize.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                                Text("• Cropping & Canvas: Use the editor panel tools to crop precisely and reposition the canvas.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                                Text("• Quick Actions: Use top-bar buttons for Undo, Reset, Help, Refresh, and Remove.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                                Text("• Exiting: Double-tap empty space or press back to lock and exit mask.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                            }
                         }
                     }
                 }
@@ -938,11 +940,11 @@ private fun WidgetRow(
                         text = if (widget.visible) "VISIBLE" else "HIDDEN",
                         color = if (widget.visible) OledPalette.Green else OledPalette.TextDim
                     )
-                    StatusChip("${widget.widthDp}ï¿½${widget.heightDp}dp", OledPalette.Violet)
+                    StatusChip("${widget.widthDp}×${widget.heightDp}dp", OledPalette.Violet)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Position  X ${widget.offsetXDp.roundToInt()} ï¿½ Y ${widget.offsetYDp.roundToInt()}",
+                    text = "Position  X ${widget.offsetXDp.roundToInt()} • Y ${widget.offsetYDp.roundToInt()}",
                     style = MaterialTheme.typography.labelSmall,
                     color = OledPalette.TextDim,
                     maxLines = 1,
@@ -1577,8 +1579,8 @@ private fun WidgetProviderRow(
             Text(
                 text = "${info.minWidth}dp x ${info.minHeight}dp" + when {
                     previewBitmap != null -> ""
-                    previewLayoutId != 0 -> " ï¿½ layout preview"
-                    else -> " ï¿½ no provider preview"
+                    previewLayoutId != 0 -> " • layout preview"
+                    else -> " • no provider preview"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = OledPalette.TextDim

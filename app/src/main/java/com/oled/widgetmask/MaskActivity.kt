@@ -1350,7 +1350,7 @@ private fun CropWindowOverlay(
                             val d = cxp * cxp + cyp * cyp
                             if (d < bestD) { bestD = d; best = i }
                         }
-                        if (bestD <= 20f * 20f) return 2 + best
+                        if (bestD <= 35f * 35f) return 2 + best
                         val wl0 = curWin[0]; val wt0 = curWin[1]
                         val wr0 = wl0 + curWin[2]; val wb0 = wt0 + curWin[3]
                         val inOuter = u >= wl0 - band && u <= wr0 + band && v >= wt0 - band && v <= wb0 + band
