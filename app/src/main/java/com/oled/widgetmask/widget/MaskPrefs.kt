@@ -22,12 +22,26 @@ data class MaskWidget(
     val heightDp: Int = 120,
     val offsetXDp: Float = 0f,
     val offsetYDp: Float = 0f,
-    // Normalized crop rectangle inside the widget's rendered content (0f..1f).
-    // Defaults keep existing widgets unchanged (show the full widget).
+    // Legacy normalized crop rectangle inside widget content (used when cropModel < 2).
+    // For cropModel == 2 these stay full (0,0,1,1); rendering uses cropWin* instead.
     val cropX: Float = 0f,
     val cropY: Float = 0f,
     val cropWidth: Float = 1f,
     val cropHeight: Float = 1f,
+    // Window-crop model (cropModel == 2): clipping window on the canvas frame in
+    // normalized canvas coordinates (0..1). Everything outside is hidden (never zoom-to-fit).
+    val cropWinX: Float = 0f,
+    val cropWinY: Float = 0f,
+    val cropWinW: Float = 1f,
+    val cropWinH: Float = 1f,
+    // Widget center offset from the canvas center, in canvas dp (applied after zoom).
+    // 0,0 = centered inside the canvas frame at base placement.
+    val contentOffsetXDp: Float = 0f,
+    val contentOffsetYDp: Float = 0f,
+    // 0 = legacy cropX/cropY/cropWidth/cropHeight (converted to hide-only window at render);
+    // 2 = canvas-space cropWin* window model. New in-memory instances default to 2;
+    // parseWidgets explicitly uses 0 when the JSON key is absent (old saves).
+    val cropModel: Int = 2,
     // Best-effort styling overrides applied to the widget's view tree.
     // 0 = keep widget's own background, 1 = transparent, 2 = force black (most reliable on OLED).
     val backgroundMode: Int = 0,
@@ -248,7 +262,9 @@ object MaskPrefsRepo {
         return widgets.map {
             it.copy(
                 offsetXDp = it.offsetXDp.coerceIn(-2000f, 4000f),
-                offsetYDp = it.offsetYDp.coerceIn(-2000f, 4000f)
+                offsetYDp = it.offsetYDp.coerceIn(-2000f, 4000f),
+                contentOffsetXDp = it.contentOffsetXDp.coerceIn(-2000f, 2000f),
+                contentOffsetYDp = it.contentOffsetYDp.coerceIn(-2000f, 2000f)
             )
         }
     }
@@ -274,6 +290,13 @@ object MaskPrefsRepo {
                             cropY = o.optDouble("cropY", 0.0).toFloat().coerceIn(0f, 1f),
                             cropWidth = o.optDouble("cropWidth", 1.0).toFloat().coerceIn(0.02f, 1f),
                             cropHeight = o.optDouble("cropHeight", 1.0).toFloat().coerceIn(0.02f, 1f),
+                            cropWinX = o.optDouble("cropWinX", 0.0).toFloat().coerceIn(0f, 1f),
+                            cropWinY = o.optDouble("cropWinY", 0.0).toFloat().coerceIn(0f, 1f),
+                            cropWinW = o.optDouble("cropWinW", 1.0).toFloat().coerceIn(0.01f, 1f),
+                            cropWinH = o.optDouble("cropWinH", 1.0).toFloat().coerceIn(0.01f, 1f),
+                            contentOffsetXDp = o.optDouble("contentOffsetXDp", 0.0).toFloat().coerceIn(-2000f, 2000f),
+                            contentOffsetYDp = o.optDouble("contentOffsetYDp", 0.0).toFloat().coerceIn(-2000f, 2000f),
+                            cropModel = o.optInt("cropModel", 0),
                             backgroundMode = o.optInt("backgroundMode", 0).coerceIn(0, 2),
                             forceWhiteText = o.optBoolean("forceWhiteText", false),
                             visible = o.optBoolean("visible", true),
@@ -316,6 +339,13 @@ object MaskPrefsRepo {
                     .put("cropY", w.cropY.toDouble())
                     .put("cropWidth", w.cropWidth.toDouble())
                     .put("cropHeight", w.cropHeight.toDouble())
+                    .put("cropWinX", w.cropWinX.toDouble())
+                    .put("cropWinY", w.cropWinY.toDouble())
+                    .put("cropWinW", w.cropWinW.toDouble())
+                    .put("cropWinH", w.cropWinH.toDouble())
+                    .put("contentOffsetXDp", w.contentOffsetXDp.toDouble())
+                    .put("contentOffsetYDp", w.contentOffsetYDp.toDouble())
+                    .put("cropModel", w.cropModel)
                     .put("backgroundMode", w.backgroundMode)
                     .put("forceWhiteText", w.forceWhiteText)
                     .put("visible", w.visible)

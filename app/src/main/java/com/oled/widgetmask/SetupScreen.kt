@@ -107,7 +107,9 @@ import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.MaskWidget
 import com.oled.widgetmask.widget.WidgetHostManager
 import com.oled.widgetmask.widget.WidgetHostSurface
+import com.oled.widgetmask.widget.computeCropWindowNorm
 import com.oled.widgetmask.widget.computeWidgetTransform
+import com.oled.widgetmask.widget.visibleWidgetCrop
 import com.oled.widgetmask.widget.displayFrameSize
 import com.oled.widgetmask.widget.scaled
 import kotlinx.coroutines.flow.debounce
@@ -369,6 +371,13 @@ fun SetupScreen(
                                 cropY = 0f,
                                 cropWidth = 1f,
                                 cropHeight = 1f,
+                                cropModel = 2,
+                                cropWinX = 0f,
+                                cropWinY = 0f,
+                                cropWinW = 1f,
+                                cropWinH = 1f,
+                                contentOffsetXDp = 0f,
+                                contentOffsetYDp = 0f,
                                 backgroundMode = 0,
                                 forceWhiteText = false,
                                 scaleContent = true,
@@ -876,6 +885,10 @@ private fun WidgetRow(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val cardInfo = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
+            val (cardBw, cardBh) = hostManager.nativeSize(cardInfo)
+            val (cardFw, cardFh) = widget.displayFrameSize()
+            val cardVisCrop = visibleWidgetCrop(widget, cardFw, cardFh, cardBw.toFloat(), cardBh.toFloat())
             Column(modifier = Modifier.weight(1f)) {
                 Box(
                     modifier = Modifier
@@ -891,7 +904,7 @@ private fun WidgetRow(
                         hostManager = hostManager,
                         modifier = Modifier.fillMaxSize(),
                         showAsMask = !showOriginal,
-                        showCropOutline = showOriginal && (widget.cropX > 0f || widget.cropY > 0f || widget.cropWidth < 1f || widget.cropHeight < 1f)
+                        showCropOutline = showOriginal && cardVisCrop != null
                     )
                     Box(
                         modifier = Modifier
@@ -937,9 +950,12 @@ private fun WidgetRow(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Crop ${(widget.cropWidth * 100).roundToInt()}ï¿½${(widget.cropHeight * 100).roundToInt()}%" +
-                        "  ï¿½  ${backgroundModeLabel(widget.backgroundMode)}" +
-                        "  ï¿½  ${if (widget.scaleContent) "scaled" else "frame-only"}",
+                    text = (when {
+                        cardVisCrop == null -> "Full widget"
+                        cardVisCrop[2] <= 0f || cardVisCrop[3] <= 0f -> "Crop hidden (off-window)"
+                        else -> "Crop visible ${(cardVisCrop[2] * 100).roundToInt()}% x ${(cardVisCrop[3] * 100).roundToInt()}%"
+                    }) + " | ${backgroundModeLabel(widget.backgroundMode)}" +
+                        " | ${if (widget.scaleContent) "scaled" else "frame-only"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = OledPalette.TextDim,
                     maxLines = 1,
@@ -1029,15 +1045,10 @@ private fun WidgetPreview(
             val cTop = contentBounds?.top ?: 0f
             val cW = (contentBounds?.width() ?: baseW.toFloat()).coerceAtLeast(1f)
             val cH = (contentBounds?.height() ?: baseH.toFloat()).coerceAtLeast(1f)
-            val cropX = widget.cropX.coerceIn(0f, 1f)
-            val cropY = widget.cropY.coerceIn(0f, 1f)
-            val cropW = widget.cropWidth.coerceIn(0.02f, 1f)
-            val cropH = widget.cropHeight.coerceIn(0.02f, 1f)
-            val useCrop = applyCrop && (cropX > 0f || cropY > 0f || cropW < 1f || cropH < 1f)
-            val effCropX = if (useCrop) cropX else 0f
-            val effCropY = if (useCrop) cropY else 0f
-            val effCropW = if (useCrop) cropW else 1f
-            val effCropH = if (useCrop) cropH else 1f
+            val (frameW0, frameH0) = widget.displayFrameSize()
+            val visCropRegion = if (applyCrop) {
+                visibleWidgetCrop(widget, frameW0, frameH0, baseW.toFloat(), baseH.toFloat())
+            } else null
             val styleHostView: (android.appwidget.AppWidgetHostView) -> Unit = { view ->
                 if (showAsMask) {
                     hostManager.applyWidgetStyle(
@@ -1073,34 +1084,44 @@ private fun WidgetPreview(
             }
 
             if (showAsMask) {
-                // Mirror MaskActivity: frame = displayFrameSize (settings size * maskZoom),
-                // transform uses maskZoom as native cap. Fit the *visible content* inside that
-                // frame uniformly centered into the preview box (not the whole frame with its
-                // black margins), so long/big widgets show their whole view centered and large.
-                // Card previews never apply stale previewZoom/pan.
+                // Exact same model as MaskActivity: fixed canvas frame, widget placed inside
+                // via computeWidgetTransform (base fit or native, * maskZoom, + pan), and pixels
+                // outside the canvas crop window hidden by clipping (never zoom-to-fit).
+                // Card framing only zooms/centers the preview BOX around the visible region;
+                // widget and crop window share one uniform factor `fit` so they never diverge.
                 val (frameW, frameH) = widget.displayFrameSize()
+                val bwF = baseW.toFloat()
+                val bhF = baseH.toFloat()
+                val winOverride = if (applyCrop) null else floatArrayOf(0f, 0f, 1f, 1f)
+                val win = computeCropWindowNorm(widget, frameW, frameH, bwF, bhF, winOverride)
+                val winL = win[0] * frameW
+                val winT = win[1] * frameH
+                val winR = (win[0] + win[2]) * frameW
+                val winB = (win[1] + win[3]) * frameH
                 val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
                 val maskT = computeWidgetTransform(
-                    baseW = cW,
-                    baseH = cH,
+                    baseW = bwF,
+                    baseH = bhF,
                     frameW = frameW,
                     frameH = frameH,
                     scaleContent = widget.scaleContent,
-                    cropX = effCropX, cropY = effCropY, cropW = effCropW, cropH = effCropH,
-                    nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
+                    maskZoom = widget.maskZoom.coerceIn(0.5f, 3f),
+                    panXDp = widget.contentOffsetXDp,
+                    panYDp = widget.contentOffsetYDp
                 )
-                // Shift from content-local coordinates to host-view coordinates.
-                val hostTx = maskT.translationXDp - cLeft * maskT.scaleX
-                val hostTy = maskT.translationYDp - cTop * maskT.scaleY
-                // Visible content rectangle inside the mask frame (frame coords, 0..frameW/H).
-                val visLeft = maxOf(0f, maskT.translationXDp)
-                val visTop = maxOf(0f, maskT.translationYDp)
-                val visRight = maxOf(visLeft + 1f, minOf(frameW, maskT.translationXDp + cW * maskT.scaleX))
-                val visBottom = maxOf(visTop + 1f, minOf(frameH, maskT.translationYDp + cH * maskT.scaleY))
-                val visW = visRight - visLeft
-                val visH = visBottom - visTop
+                // Visible region in frame coords = window ∩ rendered widget rect (fallback window).
+                val wRight = maskT.translationXDp + bwF * maskT.scaleX
+                val wBottom = maskT.translationYDp + bhF * maskT.scaleY
+                val vL = maxOf(winL, maskT.translationXDp)
+                val vT = maxOf(winT, maskT.translationYDp)
+                val vR = minOf(winR, wRight)
+                val vB = minOf(winB, wBottom)
+                val hasVis = vR - vL >= 1f && vB - vT >= 1f
+                val visLeft = if (hasVis) vL else winL
+                val visTop = if (hasVis) vT else winT
+                val visW = if (hasVis) (vR - vL) else (winR - winL).coerceAtLeast(1f)
+                val visH = if (hasVis) (vB - vT) else (winB - winT).coerceAtLeast(1f)
                 var fit = minOf(boxW / visW, boxH / visH).coerceAtLeast(0.01f)
-                // When rotated, shrink so the entire rotated frame fits in the card box.
                 if (rotDeg != 0f) {
                     val rad = Math.toRadians(rotDeg.toDouble())
                     val c = abs(cos(rad)).toFloat()
@@ -1111,8 +1132,6 @@ private fun WidgetPreview(
                 }
                 val dispW = frameW * fit
                 val dispH = frameH * fit
-                // Center the visible content when unrotated; center the frame when rotated so
-                // the rotated rectangle stays inside the preview box.
                 val offX = if (rotDeg == 0f) boxW / 2f - (visLeft + visW / 2f) * fit else (boxW - dispW) / 2f
                 val offY = if (rotDeg == 0f) boxH / 2f - (visTop + visH / 2f) * fit else (boxH - dispH) / 2f
                 val radiusDp = (widget.cornerRadiusDp.coerceIn(0f, 48f) * fit)
@@ -1132,26 +1151,27 @@ private fun WidgetPreview(
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = if (widget.flipX) -1f else 1f
-                                scaleY = if (widget.flipY) -1f else 1f
-                            },
+                            .offset((winL * fit).dp, (winT * fit).dp)
+                            .size(((winR - winL) * fit).coerceAtLeast(1f).dp, ((winB - winT) * fit).coerceAtLeast(1f).dp)
+                            .clipToBounds(),
                         contentAlignment = Alignment.TopStart
                     ) {
+                        val widgetLeftInWin = maskT.translationXDp - winL
+                        val widgetTopInWin = maskT.translationYDp - winT
                         WidgetHostSurface(
                             hostManager = hostManager,
                             hostView = hostView,
-                            // requiredSize ignores the smaller parent constraints, so the host
-                            // view always lays out at its true native size (no double shrink).
                             modifier = Modifier
+                                .align(Alignment.TopStart)
                                 .requiredSize(baseW.dp, baseH.dp)
                                 .graphicsLayer {
                                     transformOrigin = TransformOrigin(0f, 0f)
-                                    scaleX = maskT.scaleX * fit
-                                    scaleY = maskT.scaleY * fit
-                                    translationX = hostTx * fit * pxPerDp
-                                    translationY = hostTy * fit * pxPerDp
+                                    scaleX = if (widget.flipX) -maskT.scaleX * fit else maskT.scaleX * fit
+                                    scaleY = if (widget.flipY) -maskT.scaleY * fit else maskT.scaleY * fit
+                                    val tx = if (widget.flipX) widgetLeftInWin + bwF * maskT.scaleX else widgetLeftInWin
+                                    val ty = if (widget.flipY) widgetTopInWin + bhF * maskT.scaleY else widgetTopInWin
+                                    translationX = tx * fit * pxPerDp
+                                    translationY = ty * fit * pxPerDp
                                 },
                             onUpdate = styleHostView
                         )
@@ -1200,17 +1220,41 @@ private fun WidgetPreview(
                             },
                         onUpdate = styleHostView
                     )
-                    if (cropX > 0f || cropY > 0f || cropW < 1f || cropH < 1f) {
-                        Box(
-                            modifier = Modifier
-                                .offset(
-                                    (offX + cropX * cW * scale).dp,
-                                    (offY + cropY * cH * scale).dp
-                                )
-                                .size((cropW * cW * scale).dp, (cropH * cH * scale).dp)
-                                .background(Color.Black.copy(alpha = 0.3f))
-                                .border(1.dp, OledPalette.Cyan, RoundedCornerShape(4.dp))
-                        )
+                    if (showCropOutline && visCropRegion != null) {
+                        val nx = visCropRegion[0]
+                        val ny = visCropRegion[1]
+                        val nw = visCropRegion[2]
+                        val nh = visCropRegion[3]
+                        if (nw > 0.001f && nh > 0.001f) {
+                            // Kept widget region in ORIGINAL card coordinates (host drawn at offX, offY).
+                            val hl = offX + nx * baseW * scale
+                            val ht = offY + ny * baseH * scale
+                            val hw = (nw * baseW * scale).coerceAtLeast(1f)
+                            val hh = (nh * baseH * scale).coerceAtLeast(1f)
+                            val leftBound = offX
+                            val topBound = offY
+                            val rightBound = offX + baseW * scale
+                            val bottomBound = offY + baseH * scale
+                            val dim = Color.Black.copy(alpha = 0.62f)
+                            Box(Modifier.offset(leftBound.dp, topBound.dp).size((rightBound - leftBound).coerceAtLeast(0f).dp, (ht - topBound).coerceAtLeast(0f).dp).background(dim))
+                            Box(Modifier.offset(leftBound.dp, (ht + hh).coerceAtMost(bottomBound).dp).size((rightBound - leftBound).coerceAtLeast(0f).dp, (bottomBound - (ht + hh)).coerceAtLeast(0f).dp).background(dim))
+                            Box(Modifier.offset(leftBound.dp, ht.dp).size((hl - leftBound).coerceAtLeast(0f).dp, hh.dp).background(dim))
+                            Box(Modifier.offset((hl + hw).coerceAtMost(rightBound).dp, ht.dp).size((rightBound - (hl + hw)).coerceAtLeast(0f).dp, hh.dp).background(dim))
+                            Box(
+                                modifier = Modifier
+                                    .offset(hl.dp, ht.dp)
+                                    .size(hw.dp, hh.dp)
+                                    .border(1.5.dp, OledPalette.Cyan, RoundedCornerShape(4.dp))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .offset(offX.dp, offY.dp)
+                                    .size((baseW * scale).dp, (baseH * scale).dp)
+                                    .background(Color.Black.copy(alpha = 0.7f))
+                                    .border(1.5.dp, OledPalette.Cyan, RoundedCornerShape(4.dp))
+                            )
+                        }
                     }
                 }
             }

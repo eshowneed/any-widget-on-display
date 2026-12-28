@@ -58,6 +58,7 @@ import com.oled.widgetmask.ui.PixelSkipOverlay
 import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.WidgetHostManager
 import com.oled.widgetmask.widget.WidgetHostSurface
+import com.oled.widgetmask.widget.computeCropWindowNorm
 import com.oled.widgetmask.widget.computeWidgetTransform
 import com.oled.widgetmask.widget.displayFrameSize
 import kotlinx.coroutines.delay
@@ -147,12 +148,17 @@ class MaskOverlayService : LifecycleService(), SavedStateRegistryOwner, ViewMode
                                     frameW = frameWidthDp,
                                     frameH = frameHeightDp,
                                     scaleContent = widget.scaleContent,
-                                    cropX = widget.cropX.coerceIn(0f, 1f),
-                                    cropY = widget.cropY.coerceIn(0f, 1f),
-                                    cropW = widget.cropWidth.coerceIn(0.02f, 1f),
-                                    cropH = widget.cropHeight.coerceIn(0.02f, 1f),
-                                    nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
+                                    maskZoom = widget.maskZoom.coerceIn(0.5f, 3f),
+                                    panXDp = widget.contentOffsetXDp,
+                                    panYDp = widget.contentOffsetYDp
                                 )
+                                val win = computeCropWindowNorm(widget, frameWidthDp, frameHeightDp, baseWidth.toFloat(), baseHeight.toFloat())
+                                val clipLDp = win[0] * frameWidthDp
+                                val clipTDp = win[1] * frameHeightDp
+                                val clipWDp = (win[2] * frameWidthDp).coerceAtLeast(1f)
+                                val clipHDp = (win[3] * frameHeightDp).coerceAtLeast(1f)
+                                val widgetLeftInClip = transform.translationXDp - clipLDp
+                                val widgetTopInClip = transform.translationYDp - clipTDp
                                 val radiusDp = widget.cornerRadiusDp.coerceIn(0f, 48f)
                                 Box(
                                     modifier = Modifier
@@ -171,11 +177,9 @@ class MaskOverlayService : LifecycleService(), SavedStateRegistryOwner, ViewMode
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                scaleX = if (widget.flipX) -1f else 1f
-                                                scaleY = if (widget.flipY) -1f else 1f
-                                            },
+                                            .offset { IntOffset(clipLDp.dp.roundToPx(), clipTDp.dp.roundToPx()) }
+                                            .size(clipWDp.dp, clipHDp.dp)
+                                            .clipToBounds(),
                                         contentAlignment = Alignment.TopStart
                                     ) {
                                         WidgetHostSurface(
@@ -187,10 +191,12 @@ class MaskOverlayService : LifecycleService(), SavedStateRegistryOwner, ViewMode
                                                 .requiredSize(baseWidth.dp, baseHeight.dp)
                                                 .graphicsLayer {
                                                     transformOrigin = TransformOrigin(0f, 0f)
-                                                    scaleX = transform.scaleX
-                                                    scaleY = transform.scaleY
-                                                    translationX = transform.translationXDp * pxPerDp
-                                                    translationY = transform.translationYDp * pxPerDp
+                                                    scaleX = if (widget.flipX) -transform.scaleX else transform.scaleX
+                                                    scaleY = if (widget.flipY) -transform.scaleY else transform.scaleY
+                                                    val tx = if (widget.flipX) widgetLeftInClip + baseWidth * transform.scaleX else widgetLeftInClip
+                                                    val ty = if (widget.flipY) widgetTopInClip + baseHeight * transform.scaleY else widgetTopInClip
+                                                    translationX = tx * pxPerDp
+                                                    translationY = ty * pxPerDp
                                                 },
                                             onUpdate = { view ->
                                                 hostManager.applyWidgetStyle(

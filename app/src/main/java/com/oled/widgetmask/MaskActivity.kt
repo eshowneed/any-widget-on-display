@@ -18,6 +18,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -111,6 +113,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -119,7 +122,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -136,6 +141,8 @@ import com.oled.widgetmask.widget.MaskWidget
 import com.oled.widgetmask.widget.WidgetHostManager
 import com.oled.widgetmask.widget.WidgetHostSurface
 import com.oled.widgetmask.widget.WidgetTransform
+import com.oled.widgetmask.widget.computeCropWindowDp
+import com.oled.widgetmask.widget.computeCropWindowNorm
 import com.oled.widgetmask.widget.computeWidgetTransform
 import com.oled.widgetmask.widget.displayFrameBounds
 import com.oled.widgetmask.widget.displayFrameSize
@@ -314,7 +321,6 @@ private fun MaskScreen(
         if (p?.lockScreenOnMaskExit == true) onExitAndLock() else onExit()
     }
 
-    BackHandler { exitMask() }
 
     val widgets = p?.widgets.orEmpty()
     val visibleWidgets = remember(widgets) { widgets.filter { it.visible } }
@@ -322,16 +328,23 @@ private fun MaskScreen(
     var editMode by remember { mutableStateOf(false) }
     var showToolHelp by remember { mutableStateOf(false) }
     var pendingRemoveId by remember { mutableStateOf<Long?>(null) }
-    // Interactive crop tool: tapping the Crop icon spawns a movable/resizable crop
-    // frame centered on the canvas. Draft = normalized [x, y, w, h] over widget content.
+    // Window crop tool: cropDraft = normalized [x, y, w, h] window on the CANVAS frame.
+    // cropPanDraft = [panX, panY] of the widget inside the canvas (canvas dp). Drafts are
+    // local-only until Apply, so Cancel restores exact pre-crop pixels with zero writes.
     var cropToolActive by remember { mutableStateOf(false) }
     var cropDraft by remember { mutableStateOf<FloatArray?>(null) }
+    var cropPanDraft by remember { mutableStateOf<FloatArray?>(null) }
+    var cropSnapshot by remember { mutableStateOf<FloatArray?>(null) }
+    var cropStartZoom by remember { mutableStateOf(1f) }
+    var cropMoveCanvas by remember { mutableStateOf(false) }
 
     LaunchedEffect(editMode) { if (!editMode) showToolHelp = false }
     LaunchedEffect(selectedId, editMode) {
         if (!editMode || selectedId == null) {
             cropToolActive = false
             cropDraft = null
+            cropPanDraft = null
+            cropSnapshot = null
         }
     }
     val refreshNonces = remember { androidx.compose.runtime.mutableStateMapOf<Long, Int>() }
@@ -389,36 +402,78 @@ private fun MaskScreen(
         scope.launch { MaskPrefsRepo.updateWidget(context, widget.id) { prev.copy(id = widget.id, appWidgetId = widget.appWidgetId) } }
     }
 
-    // Interactive crop frame (normalized over widget content).
-    val defaultCropDraft = floatArrayOf(0.2f, 0.2f, 0.6f, 0.6f)
-    fun startCropDraft() {
-        cropDraft = defaultCropDraft.copyOf()
+    // Interactive window crop (normalized [x, y, w, h] on canvas frame + widget pan in dp).
+    fun clearCropState() {
+        cropToolActive = false
+        cropDraft = null
+        cropPanDraft = null
+        cropSnapshot = null
+    }
+    fun startCropDraft(w: MaskWidget) {
+        val (fw, fh) = w.displayFrameSize()
+        val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(w.appWidgetId))
+        val win = computeCropWindowNorm(w, fw, fh, bw, bh)
+        val px = w.contentOffsetXDp
+        val py = w.contentOffsetYDp
+        cropDraft = win.copyOf()
+        cropPanDraft = floatArrayOf(px, py)
+        cropSnapshot = floatArrayOf(win[0], win[1], win[2], win[3], px, py)
+        cropStartZoom = w.maskZoom
+        cropMoveCanvas = false
         cropToolActive = true
     }
-    fun isCropDraftEdited(d: FloatArray?): Boolean = d != null && (
-        abs(d[0] - defaultCropDraft[0]) > 0.001f ||
-            abs(d[1] - defaultCropDraft[1]) > 0.001f ||
-            abs(d[2] - defaultCropDraft[2]) > 0.001f ||
-            abs(d[3] - defaultCropDraft[3]) > 0.001f
-        )
-    fun commitCropDraft(widget: MaskWidget) {
-        val d = cropDraft ?: return
-        val cw = d[2].coerceIn(0.05f, 1f)
-        val ch = d[3].coerceIn(0.05f, 1f)
-        applyWidgetEdit(widget) {
-            it.copy(
-                cropX = d[0].coerceIn(0f, 1f - cw),
-                cropY = d[1].coerceIn(0f, 1f - ch),
-                cropWidth = cw,
-                cropHeight = ch
-            )
-        }
-        cropToolActive = false
-        cropDraft = null
+    fun isCropDraftEdited(d: FloatArray?, p: FloatArray?): Boolean {
+        val s = cropSnapshot ?: return false
+        if (d == null || d.size < 4) return false
+        val px = p?.getOrNull(0) ?: 0f
+        val py = p?.getOrNull(1) ?: 0f
+        return abs(d[0] - s[0]) > 0.0005f ||
+            abs(d[1] - s[1]) > 0.0005f ||
+            abs(d[2] - s[2]) > 0.0005f ||
+            abs(d[3] - s[3]) > 0.0005f ||
+            abs(px - s[4]) > 0.5f ||
+            abs(py - s[5]) > 0.5f
     }
-    fun discardCropDraft() {
-        cropToolActive = false
-        cropDraft = null
+    fun commitCropDraft(w: MaskWidget) {
+        val d = cropDraft
+        val p = cropPanDraft
+        if (d != null) {
+            val (fw, fh) = w.displayFrameSize()
+            val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(w.appWidgetId))
+            val win = computeCropWindowNorm(w, fw, fh, bw, bh, d)
+            val px = (p?.getOrNull(0) ?: w.contentOffsetXDp).coerceIn(-2000f, 2000f)
+            val py = (p?.getOrNull(1) ?: w.contentOffsetYDp).coerceIn(-2000f, 2000f)
+            applyWidgetEdit(w) {
+                it.copy(
+                    cropModel = 2,
+                    cropWinX = win[0],
+                    cropWinY = win[1],
+                    cropWinW = win[2],
+                    cropWinH = win[3],
+                    cropX = 0f,
+                    cropY = 0f,
+                    cropWidth = 1f,
+                    cropHeight = 1f,
+                    contentOffsetXDp = px,
+                    contentOffsetYDp = py
+                )
+            }
+        }
+        clearCropState()
+    }
+    fun discardCropDraft(w: MaskWidget?, revertZoom: Boolean = false) {
+        if (revertZoom && w != null && abs(w.maskZoom - cropStartZoom) > 0.001f) {
+            applyWidgetEdit(w, clearFrame = true, recordUndo = false) { it.copy(maskZoom = cropStartZoom) }
+        }
+        clearCropState()
+    }
+
+    BackHandler {
+        if (cropToolActive) {
+            discardCropDraft(visibleWidgets.firstOrNull { it.id == selectedId }, revertZoom = true)
+        } else {
+            exitMask()
+        }
     }
 
     fun actionsFor(widget: MaskWidget): MaskWidgetActions = MaskWidgetActions(
@@ -441,29 +496,23 @@ private fun MaskScreen(
                 // LaunchedEffect(widgets, dragFrames.size, activeDragIds.size) clears when persisted values match.
             }
         },
-        onResize = { nx, ny, nw, nh, zoomAtStart ->
-            if (!nx.isFinite() || !ny.isFinite() || !nw.isFinite() || !nh.isFinite() || !zoomAtStart.isFinite()) {
+        onResize = { nx, ny, nw, nh, _ ->
+            // Canvas frame size is controlled ONLY by widthDp/heightDp (maskZoom scales the
+            // widget inside the canvas, never the frame).
+            if (!nx.isFinite() || !ny.isFinite() || !nw.isFinite() || !nh.isFinite()) {
                 return@MaskWidgetActions
             }
-            val z = zoomAtStart.coerceIn(0.5f, 3f)
-            val bounds = displayFrameBounds(z)
+            val bounds = displayFrameBounds()
             val px = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
             val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
-            // Use the exact same bounds as displayFrameSize() so committed dragFrames
-            // always converge with persisted prefs at every zoom level.
-            val clampedW = nw.coerceIn(bounds[0], bounds[1])
-            val clampedH = nh.coerceIn(bounds[2], bounds[3])
-            val sw = (clampedW / z).coerceIn(80f, 1200f).roundToInt()
-            val sh = (clampedH / z).coerceIn(60f, 1200f).roundToInt()
-            val committedW = (sw * z).coerceIn(80f, 1400f)
-            val committedH = (sh * z).coerceIn(60f, 1400f)
-            dragFrames[widget.id] = floatArrayOf(px, py, committedW, committedH)
+            val sw = nw.coerceIn(bounds[0], bounds[1]).roundToInt().coerceIn(80, 1200)
+            val sh = nh.coerceIn(bounds[2], bounds[3]).roundToInt().coerceIn(60, 1200)
+            dragFrames[widget.id] = floatArrayOf(px, py, sw.toFloat(), sh.toFloat())
             pushUndo(widget)
             scope.launch {
                 MaskPrefsRepo.updateWidget(context, widget.id) {
                     it.copy(widthDp = sw, heightDp = sh, offsetXDp = px, offsetYDp = py)
                 }
-                // Do NOT clear on a timer: if prefs emission is slow, clearing causes a snap-back.
             }
         },
         onRemove = { pendingRemoveId = widget.id },
@@ -634,10 +683,10 @@ private fun MaskScreen(
                                 onTap = if (editMode) {
                                     {
                                         val sw = visibleWidgets.firstOrNull { it.id == selectedId }
-                                        if (cropToolActive && sw != null && isCropDraftEdited(cropDraft)) {
+                                        if (cropToolActive && sw != null && isCropDraftEdited(cropDraft, cropPanDraft)) {
                                             commitCropDraft(sw)
                                         } else {
-                                            discardCropDraft()
+                                            discardCropDraft(sw)
                                         }
                                         selectedId = null
                                         editMode = false
@@ -678,7 +727,7 @@ private fun MaskScreen(
                                 refreshNonce = refreshNonces[widget.id] ?: 0,
                                 cropPreview = cropToolActive && widget.id == selectedId,
                                 cropDraft = if (cropToolActive && widget.id == selectedId) cropDraft else null,
-                                onCropDraftChange = { cropDraft = it },
+                                cropPanDraft = if (cropToolActive && widget.id == selectedId) cropPanDraft else null,
                                 actions = actionsFor(widget)
                             )
                         }
@@ -721,14 +770,18 @@ private fun MaskScreen(
                     contentSize = contentW.toFloat() to contentH.toFloat(),
                     cropActive = cropToolActive,
                     cropDraft = cropDraft,
-                    cropDirty = isCropDraftEdited(cropDraft),
-                    onStartCrop = { startCropDraft() },
+                    cropDirty = isCropDraftEdited(cropDraft, cropPanDraft),
+                    cropPanDraft = cropPanDraft,
+                    onCropPanChange = { px, py -> cropPanDraft = floatArrayOf(px, py) },
+                    cropMoveCanvas = cropMoveCanvas,
+                    onCropMoveCanvasChange = { cropMoveCanvas = it },
+                    onStartCrop = { startCropDraft(selectedWidget) },
                     onCropDraftChange = { cropDraft = it },
                     onApplyCrop = { commitCropDraft(selectedWidget) },
-                    onDiscardCrop = { discardCropDraft() },
+                    onDiscardCrop = { discardCropDraft(selectedWidget, revertZoom = true) },
                     onClose = {
-                        if (cropToolActive && isCropDraftEdited(cropDraft)) commitCropDraft(selectedWidget)
-                        else discardCropDraft()
+                        if (cropToolActive && isCropDraftEdited(cropDraft, cropPanDraft)) commitCropDraft(selectedWidget)
+                        else discardCropDraft(selectedWidget, revertZoom = false)
                         selectedId = null
                         editMode = false
                     }
@@ -810,7 +863,8 @@ private fun BoxScope.MaskToolLegend(onDismiss: () -> Unit) {
                     "Drag the header bar to move the editor panel anywhere" to ":::",
                     "Collapse / Expand arrow — fold the panel to peek at the widget" to "⌄",
                     "Done — close the panel and lock the widget" to "✓",
-                    "CROP — drag the cyan crop frame over the widget, pull corners to resize, Apply" to "Crop",
+                    "CROP — cyan window hides outside area; drag widget to slide under window, cyan edge moves window, corners resize" to "Crop",
+                    "BLUE MOVE BAR (top of frame) — drag to reposition the whole canvas anywhere on the mask" to "↕",
                     "TRANSFORM — zoom, Frame/Content scale, rotate, flip H/V & center align" to "Xfrm",
                     "LOOK — opacity, rounded corners, background & text/icon tint" to "Look",
                     "TEXT — caption text, size slider, color; drag caption on widget to move" to "Text",
@@ -862,55 +916,46 @@ private fun BoxScope.MaskWidgetItem(
     refreshNonce: Int = 0,
     cropPreview: Boolean = false,
     cropDraft: FloatArray? = null,
-    onCropDraftChange: (FloatArray) -> Unit = {},
+    cropPanDraft: FloatArray? = null,
     actions: MaskWidgetActions
 ) {
     val density = LocalDensity.current
     val pxPerDp = density.density
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
     // One cached host view per appWidgetId at the provider's native size, shared with
-    // every preview. Visual scale/crop is applied uniformly via computeWidgetTransform.
+    // every preview. Placement/zoom/pan inside canvas + window clipping via shared math.
     val (baseWidth, baseHeight) = hostManager.nativeSize(info)
     val hostView = remember(widget.appWidgetId, info, refreshNonce) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
     }
 
-    // Live drag geometry keeps the frame glued to the finger even while DataStore writes
-    // are in flight (fixes "widget scales but the frame sometimes does not move").
     val frame = activeFrame(widget, dragFrame, nudgeX, nudgeY)
     val xDp = frame[0]
     val yDp = frame[1]
     val frameWidthDp = frame[2]
     val frameHeightDp = frame[3]
-    val cropX = widget.cropX.coerceIn(0f, 1f)
-    val cropY = widget.cropY.coerceIn(0f, 1f)
-    val cropW = widget.cropWidth.coerceIn(0.02f, 1f)
-    val cropH = widget.cropHeight.coerceIn(0.02f, 1f)
-    // While the crop tool is open, show the full widget content fitted centered inside
-    // the canvas so the crop frame can select any region of it. Applying the crop then
-    // switches back to computeWidgetTransform (selected region fitted into the same canvas).
-    val transform = if (cropPreview) {
-        val fit = minOf(frameWidthDp / baseWidth.toFloat(), frameHeightDp / baseHeight.toFloat()).coerceAtLeast(0.01f)
-        WidgetTransform(
-            scaleX = fit,
-            scaleY = fit,
-            translationXDp = (frameWidthDp - baseWidth * fit) / 2f,
-            translationYDp = (frameHeightDp - baseHeight * fit) / 2f
-        )
-    } else computeWidgetTransform(
+    val winNorm = computeCropWindowNorm(
+        widget, frameWidthDp, frameHeightDp, baseWidth.toFloat(), baseHeight.toFloat(),
+        if (cropPreview) cropDraft else null
+    )
+    val winLeftDp = winNorm[0] * frameWidthDp
+    val winTopDp = winNorm[1] * frameHeightDp
+    val winWDp = (winNorm[2] * frameWidthDp).coerceAtLeast(1f)
+    val winHDp = (winNorm[3] * frameHeightDp).coerceAtLeast(1f)
+    val panX = if (cropPreview) (cropPanDraft?.getOrNull(0) ?: widget.contentOffsetXDp) else widget.contentOffsetXDp
+    val panY = if (cropPreview) (cropPanDraft?.getOrNull(1) ?: widget.contentOffsetYDp) else widget.contentOffsetYDp
+    val transform = computeWidgetTransform(
         baseW = baseWidth.toFloat(),
         baseH = baseHeight.toFloat(),
         frameW = frameWidthDp,
         frameH = frameHeightDp,
         scaleContent = widget.scaleContent,
-        cropX = cropX, cropY = cropY, cropW = cropW, cropH = cropH,
-        // Frame-only mode caps at native size x zoom, so zoom grows both
-        // frame and content by the same factor in either scale mode.
-        nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
+        maskZoom = widget.maskZoom,
+        panXDp = panX,
+        panYDp = panY
     )
 
     if (hostView == null) {
-        // Keep missing widgets silent: no text, just an empty black slot.
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -921,8 +966,16 @@ private fun BoxScope.MaskWidgetItem(
         return
     }
 
-    // Frame = the user-controlled window on the mask. The transform maps the selected
-    // crop region (or full widget) into this exact frame, so editor selection == mask/preview.
+    // Outer frame = the user-controlled canvas on the mask. Inside it, a window-sized
+    // clipped container hides all widget pixels outside the crop window (no zoom-to-fit).
+    // During crop editing we clip to the full frame and dim outside in CropWindowOverlay,
+    // so Apply only removes the dimming and never moves/scales a single visible pixel.
+    val clipLeft = if (cropPreview) 0f else winLeftDp
+    val clipTop = if (cropPreview) 0f else winTopDp
+    val clipW = if (cropPreview) frameWidthDp else winWDp
+    val clipH = if (cropPreview) frameHeightDp else winHDp
+    val widgetLeftInClip = transform.translationXDp - clipLeft
+    val widgetTopInClip = transform.translationYDp - clipTop
     val radiusDp = widget.cornerRadiusDp.coerceIn(0f, 48f)
     val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
     val latestWidget by rememberUpdatedState(widget)
@@ -950,31 +1003,26 @@ private fun BoxScope.MaskWidgetItem(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = if (widget.flipX) -1f else 1f
-                    scaleY = if (widget.flipY) -1f else 1f
-                },
+                .offset { IntOffset(clipLeft.dp.roundToPx(), clipTop.dp.roundToPx()) }
+                .size(clipW.dp, clipH.dp)
+                .clipToBounds(),
             contentAlignment = Alignment.TopStart
         ) {
             WidgetHostSurface(
                 hostManager = hostManager,
                 hostView = hostView,
                 surfacePriority = WidgetHostManager.SURFACE_PRIORITY_MASK,
-                // Same uniform transform as Widget Control live preview and the visual crop editor.
-                // requiredSize ignores the smaller frame constraints so the host view always
-                // lays out at its true native size (no double-shrink of widget content).
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .requiredSize(baseWidth.dp, baseHeight.dp)
                     .graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = transform.scaleX
-                        scaleY = transform.scaleY
-                        // RenderNode matrix = Translate * Scale(about pivot 0,0); translation
-                        // is additive in parent coordinates, not multiplied by scale.
-                        translationX = transform.translationXDp * pxPerDp
-                        translationY = transform.translationYDp * pxPerDp
+                        scaleX = if (widget.flipX) -transform.scaleX else transform.scaleX
+                        scaleY = if (widget.flipY) -transform.scaleY else transform.scaleY
+                        val tx = if (widget.flipX) widgetLeftInClip + baseWidth * transform.scaleX else widgetLeftInClip
+                        val ty = if (widget.flipY) widgetTopInClip + baseHeight * transform.scaleY else widgetTopInClip
+                        translationX = tx * pxPerDp
+                        translationY = ty * pxPerDp
                     },
                 onUpdate = { view ->
                     hostManager.applyWidgetStyle(
@@ -985,7 +1033,6 @@ private fun BoxScope.MaskWidgetItem(
                         widget.textColorArgb
                     )
                     view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    // Prevent widget PendingIntent clicks from leaving the mask.
                     view.isClickable = false
                     view.isLongClickable = false
                     view.isFocusable = false
@@ -994,7 +1041,9 @@ private fun BoxScope.MaskWidgetItem(
             )
         }
 
-        if (editMode && !cropPreview) {
+        if (cropPreview) {
+            // CropWindowOverlay (viewport level, unclipped) owns all touches in crop mode.
+        } else if (editMode) {
             if (selected) {
                 Box(
                     modifier = Modifier
@@ -1062,14 +1111,70 @@ private fun BoxScope.MaskWidgetItem(
                         }
                 )
             } else {
+                // In edit mode, dragging any widget's frame moves its canvas immediately
+                // (and selects it); a tap selects without moving.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(widget.id) {
                             detectTapGestures(
                                 onTap = { onSelect() },
-                                onLongPress = { onSelect() },
                                 onDoubleTap = { onExitMask() }
+                            )
+                        }
+                        .pointerInput(widget.id) {
+                            var start: FloatArray? = null
+                            var accDx = 0f
+                            var accDy = 0f
+                            var cosR = 1f
+                            var sinR = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    val w = latestWidget
+                                    val df = latestDragFrame
+                                    val rad = Math.toRadians(latestRotDeg.toDouble())
+                                    cosR = cos(rad).toFloat()
+                                    sinR = sin(rad).toFloat()
+                                    start = floatArrayOf(
+                                        df?.get(0) ?: w.offsetXDp,
+                                        df?.get(1) ?: w.offsetYDp,
+                                        df?.get(2) ?: latestFrameW,
+                                        df?.get(3) ?: latestFrameH
+                                    )
+                                    accDx = 0f; accDy = 0f
+                                    latestOnDragActiveChange(true)
+                                    latestOnDragFrameChange(start)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val s = start ?: return@detectDragGestures
+                                    val lx = with(density) { dragAmount.x.toDp().value }
+                                    val ly = with(density) { dragAmount.y.toDp().value }
+                                    if (!lx.isFinite() || !ly.isFinite()) return@detectDragGestures
+                                    accDx += lx * cosR - ly * sinR
+                                    accDy += lx * sinR + ly * cosR
+                                    val nx = (s[0] + accDx).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                    val ny = (s[1] + accDy).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                    latestOnDragFrameChange(floatArrayOf(nx, ny, s[2], s[3]))
+                                },
+                                onDragEnd = {
+                                    val s = start
+                                    latestOnDragActiveChange(false)
+                                    if (s != null && (accDx != 0f || accDy != 0f)) {
+                                        val nx = (s[0] + accDx).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                        val ny = (s[1] + accDy).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                        latestActions.onMove(nx, ny)
+                                    } else {
+                                        latestOnDragFrameChange(null)
+                                        onSelect()
+                                    }
+                                    start = null
+                                },
+                                onDragCancel = {
+                                    latestOnDragActiveChange(false)
+                                    latestOnDragFrameChange(null)
+                                    start = null
+                                }
                             )
                         }
                 )
@@ -1144,149 +1249,316 @@ private fun BoxScope.MaskWidgetItem(
             }
         }
 
-        if (cropPreview && cropDraft != null) {
-            CropToolFrame(
-                canvasW = frameWidthDp,
-                canvasH = frameHeightDp,
-                contentW = baseWidth.toFloat(),
-                contentH = baseHeight.toFloat(),
-                draft = cropDraft!!,
-                onDraftChange = onCropDraftChange
-            )
-        }
     }
 }
 
 /**
- * Interactive crop rectangle drawn inside the canvas (the mask frame) while the Crop
- * tool is active. Coordinates are canvas-local dp; the full widget content is rendered
- * underneath fitted and centered, so the crop frame can be dragged anywhere over it
- * and resized from its 4 corners. Draft is normalized [x, y, w, h] over widget content.
+ * Viewport-level crop overlay (NOT inside the canvas clipToBounds or rotation layer for
+ * touch). Draws the cyan crop window + dim outside + overlap-safe corner brackets, and
+ * handles all crop gestures in one multi-touch controller:
+ * - Drag widget / outside window: pan widget inside canvas (Move target = Widget).
+ * - Drag cyan edge: move crop window. Drag corners: resize window (pins opposite corner, down to ~14dp).
+ * - Two-finger drag anywhere: pan widget inside canvas from any finger position.
+ * - Move target = Canvas: single-finger drag moves the outer canvas frame on the mask.
  */
 @Composable
-private fun BoxScope.CropToolFrame(
+private fun CropWindowOverlay(
+    widget: MaskWidget,
+    canvasX: Float,
+    canvasY: Float,
     canvasW: Float,
     canvasH: Float,
+    dragFrame: FloatArray?,
+    nudgeX: Float,
+    nudgeY: Float,
+    viewportWidthDp: Float,
+    viewportHeightDp: Float,
     contentW: Float,
     contentH: Float,
-    draft: FloatArray,
-    onDraftChange: (FloatArray) -> Unit
+    draft: FloatArray?,
+    onDraftChange: (FloatArray) -> Unit,
+    panDraft: FloatArray?,
+    onPanChange: (Float, Float) -> Unit,
+    moveCanvasMode: Boolean,
+    onDragFrameChange: (FloatArray?) -> Unit,
+    onDragActiveChange: (Boolean) -> Unit,
+    actions: MaskWidgetActions
 ) {
     val density = LocalDensity.current
-    val safeContentW = contentW.coerceAtLeast(1f)
-    val safeContentH = contentH.coerceAtLeast(1f)
-    val fit = minOf(canvasW / safeContentW, canvasH / safeContentH).coerceAtLeast(0.01f)
-    val areaW = safeContentW * fit
-    val areaH = safeContentH * fit
-    val originX = (canvasW - areaW) / 2f
-    val originY = (canvasH - areaH) / 2f
-    val rectX = originX + draft[0] * areaW
-    val rectY = originY + draft[1] * areaH
-    val rectW = (draft[2] * areaW).coerceAtLeast(8f)
-    val rectH = (draft[3] * areaH).coerceAtLeast(8f)
+    val pxPerDp = density.density
+    val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
+    val rad = Math.toRadians(rotDeg.toDouble())
+    val cosR = cos(rad).toFloat()
+    val sinR = sin(rad).toFloat()
+
+    val winNorm = computeCropWindowNorm(widget, canvasW, canvasH, contentW, contentH, draft)
+    val winXdp = winNorm[0] * canvasW
+    val winYdp = winNorm[1] * canvasH
+    val winWdp = winNorm[2] * canvasW
+    val winHdp = winNorm[3] * canvasH
+
+    val latestDraft by rememberUpdatedState(draft)
+    val latestPan by rememberUpdatedState(panDraft)
+    val latestMoveCanvas by rememberUpdatedState(moveCanvasMode)
+    val latestWidget by rememberUpdatedState(widget)
+    val latestDragFrame by rememberUpdatedState(dragFrame)
+    val latestOnDraftChange by rememberUpdatedState(onDraftChange)
+    val latestOnPanChange by rememberUpdatedState(onPanChange)
+    val latestOnDragFrameChange by rememberUpdatedState(onDragFrameChange)
+    val latestOnDragActiveChange by rememberUpdatedState(onDragActiveChange)
+    val latestActions by rememberUpdatedState(actions)
+
     val cyan = Color(0xFF00E5FF)
-    val dim = Color.Black.copy(alpha = 0.62f)
-    val minNorm = 0.05f
+    val activeGreen = Color(0xFF7CFFB2)
 
-    // Dim everything outside the crop selection.
-    Box(Modifier.offset(0f.dp, 0f.dp).size(canvasW.dp, (rectY.coerceAtLeast(0f)).dp).background(dim))
-    Box(Modifier.offset(0f.dp, (rectY + rectH).coerceAtMost(canvasH).dp).size(canvasW.dp, (canvasH - rectY - rectH).coerceAtLeast(0f).dp).background(dim))
-    Box(Modifier.offset(0f.dp, rectY.coerceAtLeast(0f).dp).size((rectX.coerceAtLeast(0f)).dp, rectH.dp).background(dim))
-    Box(Modifier.offset((rectX + rectW).coerceAtMost(canvasW).dp, rectY.coerceAtLeast(0f).dp).size((canvasW - rectX - rectW).coerceAtLeast(0f).dp, rectH.dp).background(dim))
-
-    // Draggable interior moves the entire crop frame over the widget.
+    // Touch controller covers the whole viewport; drawing is separate so draw order and
+    // hit priority never compete with 44dp handle boxes overlapping each other.
     Box(
         modifier = Modifier
-            .offset(rectX.dp, rectY.dp)
-            .size(rectW.dp, rectH.dp)
-            .border(2.dp, cyan, RoundedCornerShape(3.dp))
-            .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-            .pointerInput(Unit) {
-                var start: FloatArray? = null
-                var accX = 0f
-                var accY = 0f
-                detectDragGestures(
-                    onDragStart = {
-                        start = draft.copyOf()
-                        accX = 0f; accY = 0f
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        val s = start ?: return@detectDragGestures
-                        accX += with(density) { dragAmount.x.toDp().value } / areaW
-                        accY += with(density) { dragAmount.y.toDp().value } / areaH
-                        onDraftChange(
-                            floatArrayOf(
-                                (s[0] + accX).coerceIn(0f, 1f - s[2]),
-                                (s[1] + accY).coerceIn(0f, 1f - s[3]),
-                                s[2], s[3]
-                            )
+            .fillMaxSize()
+            .pointerInput(widget.id, canvasW, canvasH, rotDeg) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val startVx = down.position.x / pxPerDp
+                    val startVy = down.position.y / pxPerDp
+                    // Viewport -> unrotated canvas-local coordinates around canvas center.
+                    val frameCx = canvasX + canvasW / 2f
+                    val frameCy = canvasY + canvasH / 2f
+                    val ddx = startVx - frameCx
+                    val ddy = startVy - frameCy
+                    val u = canvasW / 2f + ddx * cosR + ddy * sinR
+                    val v = canvasH / 2f - ddx * sinR + ddy * cosR
+
+                    val initNorm = computeCropWindowNorm(latestWidget, canvasW, canvasH, contentW, contentH, latestDraft)
+                    var curWin = floatArrayOf(initNorm[0] * canvasW, initNorm[1] * canvasH, initNorm[2] * canvasW, initNorm[3] * canvasH)
+                    var curPanX = latestPan?.getOrNull(0) ?: latestWidget.contentOffsetXDp
+                    var curPanY = latestPan?.getOrNull(1) ?: latestWidget.contentOffsetYDp
+                    val minW = minOf(14f, canvasW * 0.5f).coerceAtLeast(4f)
+                    val minH = minOf(14f, canvasH * 0.5f).coerceAtLeast(4f)
+                    val band = minOf(12f, curWin[2] * 0.35f, curWin[3] * 0.35f).coerceAtLeast(4f)
+
+                    fun hitMode(): Int {
+                        val wl = curWin[0]; val wt = curWin[1]
+                        val wr = wl + curWin[2]; val wb = wt + curWin[3]
+                        val corners = listOf(Offset(wl, wt), Offset(wr, wt), Offset(wl, wb), Offset(wr, wb))
+                        var best = 0
+                        var bestD = Float.MAX_VALUE
+                        for (i in 0 until 4) {
+                            val cxp = corners[i].x - u
+                            val cyp = corners[i].y - v
+                            val d = cxp * cxp + cyp * cyp
+                            if (d < bestD) { bestD = d; best = i }
+                        }
+                        if (bestD <= 20f * 20f) return 2 + best
+                        val wl0 = curWin[0]; val wt0 = curWin[1]
+                        val wr0 = wl0 + curWin[2]; val wb0 = wt0 + curWin[3]
+                        val inOuter = u >= wl0 - band && u <= wr0 + band && v >= wt0 - band && v <= wb0 + band
+                        val onEdge = inOuter && (u <= wl0 + band || u >= wr0 - band || v <= wt0 + band || v >= wb0 - band)
+                        if (onEdge) return 1
+                        return if (latestMoveCanvas) 6 else 0
+                    }
+
+                    var mode = hitMode()
+                    var panAccX = 0f
+                    var panAccY = 0f
+                    var frameAccX = 0f
+                    var frameAccY = 0f
+                    var movedCanvas = false
+                    val df0 = latestDragFrame
+                    val frameStartX = df0?.get(0) ?: latestWidget.offsetXDp
+                    val frameStartY = df0?.get(1) ?: latestWidget.offsetYDp
+                    val frameW0 = df0?.get(2) ?: canvasW
+                    val frameH0 = df0?.get(3) ?: canvasH
+                    if (mode == 6) latestOnDragActiveChange(true)
+
+                    val prevMap = mutableMapOf<PointerId, Offset>()
+                    prevMap[down.id] = down.position
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size >= 2 && mode != 0) {
+                            // Two fingers anywhere immediately switch to widget pan (no jump).
+                            mode = 0
+                            if (movedCanvas) {
+                                latestActions.onMove(
+                                    (frameStartX + frameAccX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
+                                    (frameStartY + frameAccY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                )
+                                movedCanvas = false
+                            }
+                            latestOnDragActiveChange(false)
+                        }
+
+                        var sumDxPx = 0f
+                        var sumDyPx = 0f
+                        var cnt = 0
+                        val nextMap = mutableMapOf<PointerId, Offset>()
+                        for (ch in pressed) {
+                            nextMap[ch.id] = ch.position
+                            val prev = prevMap[ch.id]
+                            if (prev != null) {
+                                sumDxPx += (ch.position.x - prev.x)
+                                sumDyPx += (ch.position.y - prev.y)
+                                cnt++
+                            }
+                            if (ch.positionChanged()) ch.consume()
+                        }
+                        prevMap.clear()
+                        prevMap.putAll(nextMap)
+                        if (cnt == 0) continue
+
+                        val dxScreen = (sumDxPx / cnt) / pxPerDp
+                        val dyScreen = (sumDyPx / cnt) / pxPerDp
+                        if (!dxScreen.isFinite() || !dyScreen.isFinite()) continue
+                        // Screen delta -> canvas-local unrotated delta (for widget pan & window resize/move).
+                        val ldx = dxScreen * cosR + dyScreen * sinR
+                        val ldy = -dxScreen * sinR + dyScreen * cosR
+
+                        when (mode) {
+                            1 -> {
+                                val nx = (curWin[0] + ldx).coerceIn(0f, (canvasW - curWin[2]).coerceAtLeast(0f))
+                                val ny = (curWin[1] + ldy).coerceIn(0f, (canvasH - curWin[3]).coerceAtLeast(0f))
+                                curWin = floatArrayOf(nx, ny, curWin[2], curWin[3])
+                                latestOnDraftChange(floatArrayOf(nx / canvasW, ny / canvasH, curWin[2] / canvasW, curWin[3] / canvasH))
+                            }
+                            in 2..5 -> {
+                                val k = mode - 2
+                                val l = curWin[0]; val t = curWin[1]
+                                val r = l + curWin[2]; val b = t + curWin[3]
+                                val next = when (k) {
+                                    0 -> {
+                                        val nl = (l + ldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
+                                        val nt = (t + ldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
+                                        floatArrayOf(nl, nt, (r - nl).coerceAtLeast(minW), (b - nt).coerceAtLeast(minH))
+                                    }
+                                    1 -> {
+                                        val nr = (r + ldx).coerceIn((l + minW).coerceAtMost(canvasW), canvasW)
+                                        val nt = (t + ldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
+                                        floatArrayOf(l, nt, (nr - l).coerceAtLeast(minW), (b - nt).coerceAtLeast(minH))
+                                    }
+                                    2 -> {
+                                        val nl = (l + ldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
+                                        val nb = (b + ldy).coerceIn((t + minH).coerceAtMost(canvasH), canvasH)
+                                        floatArrayOf(nl, t, (r - nl).coerceAtLeast(minW), (nb - t).coerceAtLeast(minH))
+                                    }
+                                    else -> {
+                                        val nr = (r + ldx).coerceIn((l + minW).coerceAtMost(canvasW), canvasW)
+                                        val nb = (b + ldy).coerceIn((t + minH).coerceAtMost(canvasH), canvasH)
+                                        floatArrayOf(l, t, (nr - l).coerceAtLeast(minW), (nb - t).coerceAtLeast(minH))
+                                    }
+                                }
+                                curWin = next
+                                latestOnDraftChange(
+                                    floatArrayOf(
+                                        (next[0] / canvasW).coerceIn(0f, 1f),
+                                        (next[1] / canvasH).coerceIn(0f, 1f),
+                                        (next[2] / canvasW).coerceIn(0f, 1f),
+                                        (next[3] / canvasH).coerceIn(0f, 1f)
+                                    )
+                                )
+                            }
+                            6 -> {
+                                frameAccX += dxScreen
+                                frameAccY += dyScreen
+                                val nx = (frameStartX + frameAccX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                val ny = (frameStartY + frameAccY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                movedCanvas = true
+                                latestOnDragFrameChange(floatArrayOf(nx, ny, frameW0, frameH0))
+                            }
+                            else -> {
+                                // Widget pan (also 2-finger pan anywhere).
+                                curPanX = (curPanX + ldx).coerceIn(-2000f, 2000f)
+                                curPanY = (curPanY + ldy).coerceIn(-2000f, 2000f)
+                                panAccX += ldx
+                                panAccY += ldy
+                                if (panAccX != 0f || panAccY != 0f) latestOnPanChange(curPanX, curPanY)
+                            }
+                        }
+                    }
+
+                    if (movedCanvas) {
+                        latestActions.onMove(
+                            (frameStartX + frameAccX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
+                            (frameStartY + frameAccY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                         )
-                    },
-                    onDragEnd = { start = null },
-                    onDragCancel = { start = null }
-                )
+                    }
+                    latestOnDragActiveChange(false)
+                }
             }
     )
 
-    // 4 corner resize handles; each pins the opposite corner in widget coordinates.
-    val corners = listOf(
-        0 to Offset(rectX, rectY),
-        1 to Offset(rectX + rectW, rectY),
-        2 to Offset(rectX, rectY + rectH),
-        3 to Offset(rectX + rectW, rectY + rectH)
-    )
-    corners.forEach { (corner, pos) ->
-        val signX = if (corner == 0 || corner == 2) -1f else 1f
-        val signY = if (corner == 0 || corner == 1) -1f else 1f
-        Box(
-            modifier = Modifier
-                .offset((pos.x - 22f).dp, (pos.y - 22f).dp)
-                .size(44.dp)
-                .pointerInput(corner) { detectTapGestures(onTap = {}) }
-                .pointerInput(corner) {
-                    var start: FloatArray? = null
-                    var accX = 0f
-                    var accY = 0f
-                    detectDragGestures(
-                        onDragStart = {
-                            start = draft.copyOf()
-                            accX = 0f; accY = 0f
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            val s = start ?: return@detectDragGestures
-                            accX += with(density) { dragAmount.x.toDp().value } / areaW
-                            accY += with(density) { dragAmount.y.toDp().value } / areaH
-                            val right = (s[0] + s[2]).coerceIn(0f, 1f)
-                            val bottom = (s[1] + s[3]).coerceIn(0f, 1f)
-                            val left = s[0].coerceIn(0f, 1f)
-                            val top = s[1].coerceIn(0f, 1f)
-                            val nx = if (signX > 0) (right + accX).coerceIn(left + minNorm, 1f) else (left + accX).coerceIn(0f, right - minNorm)
-                            val ny = if (signY > 0) (bottom + accY).coerceIn(top + minNorm, 1f) else (top + accY).coerceIn(0f, bottom - minNorm)
-                            onDraftChange(
-                                floatArrayOf(
-                                    minOf(left, nx),
-                                    minOf(top, ny),
-                                    (maxOf(right, nx) - minOf(left, nx)).coerceAtLeast(minNorm),
-                                    (maxOf(bottom, ny) - minOf(top, ny)).coerceAtLeast(minNorm)
-                                )
-                            )
-                        },
-                        onDragEnd = { start = null },
-                        onDragCancel = { start = null }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(18.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color.Black.copy(alpha = 0.8f))
-                    .border(2.dp, cyan, RoundedCornerShape(4.dp))
+    // Visual crop overlay in canvas-local space (rotated with the frame). Pure drawing, no touch.
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(canvasX.dp.roundToPx(), canvasY.dp.roundToPx()) }
+            .size(canvasW.dp, canvasH.dp)
+            .graphicsLayer { rotationZ = rotDeg }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val l = (winXdp / canvasW * w).coerceIn(0f, w)
+            val t = (winYdp / canvasH * h).coerceIn(0f, h)
+            val r = ((winXdp + winWdp) / canvasW * w).coerceIn(l, w)
+            val b = ((winYdp + winHdp) / canvasH * h).coerceIn(t, h)
+            val dim = Color.Black.copy(alpha = 0.68f)
+            drawRect(dim, Offset(0f, 0f), Size(w, t))
+            drawRect(dim, Offset(0f, b), Size(w, (h - b).coerceAtLeast(0f)))
+            drawRect(dim, Offset(0f, t), Size(l, (b - t).coerceAtLeast(0f)))
+            drawRect(dim, Offset(r, t), Size((w - r).coerceAtLeast(0f), (b - t).coerceAtLeast(0f)))
+
+            drawRect(Color.Black.copy(alpha = 0.7f), Offset(l, t), Size(r - l, b - t), style = Stroke(width = 5.dp.toPx()))
+            drawRect(cyan, Offset(l, t), Size(r - l, b - t), style = Stroke(width = 2.2.dp.toPx()))
+
+            // Corner brackets sized relative to the window so they never merge on tiny crops.
+            val arm = minOf(16.dp.toPx(), (r - l) * 0.42f, (b - t) * 0.42f).coerceAtLeast(4.dp.toPx())
+            val corners = listOf(
+                Triple(l, t, 1f to 1f),
+                Triple(r, t, -1f to 1f),
+                Triple(l, b, 1f to -1f),
+                Triple(r, b, -1f to -1f)
             )
+            corners.forEach { (px, py, s) ->
+                val (sx, sy) = s
+                val path = Path().apply {
+                    moveTo(px + sx * arm, py)
+                    lineTo(px, py)
+                    lineTo(px, py + sy * arm)
+                }
+                drawPath(path, Color.Black.copy(alpha = 0.85f), style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, activeGreen, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawCircle(Color.Black, radius = 4.5.dp.toPx(), center = Offset(px, py))
+                drawCircle(cyan, radius = 2.8.dp.toPx(), center = Offset(px, py))
+            }
         }
+    }
+
+    // Dimension readout near the window's rotated top-left corner (always unrotated & on-screen).
+    val localOffX = winXdp - canvasW / 2f
+    val localOffY = winYdp - canvasH / 2f
+    val cornerScreenX = (canvasX + canvasW / 2f) + localOffX * cosR - localOffY * sinR
+    val cornerScreenY = (canvasY + canvasH / 2f) + localOffX * sinR + localOffY * cosR
+    val badgeX = (cornerScreenX - 4f).coerceIn(8f, (viewportWidthDp - 116f).coerceAtLeast(8f))
+    val badgeY = (cornerScreenY - 30f).coerceIn(8f, (viewportHeightDp - 36f).coerceAtLeast(8f))
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(badgeX.dp.roundToPx(), badgeY.dp.roundToPx()) }
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xE6101A24))
+            .border(1.dp, cyan, RoundedCornerShape(8.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+    ) {
+        Text(
+            "${winWdp.roundToInt()}×${winHdp.roundToInt()}dp",
+            color = cyan,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
     }
 }
 
@@ -1314,6 +1586,10 @@ private fun BoxScope.MaskSelectionOverlay(
     cropActive: Boolean,
     cropDraft: FloatArray?,
     cropDirty: Boolean,
+    cropPanDraft: FloatArray?,
+    onCropPanChange: (Float, Float) -> Unit,
+    cropMoveCanvas: Boolean,
+    onCropMoveCanvasChange: (Boolean) -> Unit,
     onStartCrop: () -> Unit,
     onCropDraftChange: (FloatArray) -> Unit,
     onApplyCrop: () -> Unit,
@@ -1359,7 +1635,7 @@ private fun BoxScope.MaskSelectionOverlay(
         dyScreen: Float
     ): FloatArray {
         val sx = s[0]; val sy = s[1]; val sw = s[2]; val sh = s[3]
-        val bounds = displayFrameBounds(dragZoom)
+        val bounds = displayFrameBounds()
         val minW = bounds[0]; val maxW = bounds[1]
         val minH = bounds[2]; val maxH = bounds[3]
         val r = Math.toRadians(dragRotDeg.toDouble())
@@ -1397,9 +1673,35 @@ private fun BoxScope.MaskSelectionOverlay(
         )
     }
 
-    // While the crop tool is active, the crop rectangle owns all canvas touches, so
-    // the frame border/corner handles are suppressed (the editor panel stays available).
-    if (!cropActive) {
+    // Window crop overlay sits UNDER the blue canvas frame controls, so the user can
+    // always control the cyan window/widget and the blue canvas frame independently.
+    if (cropActive && cropDraft != null) {
+        CropWindowOverlay(
+            widget = widget,
+            canvasX = xVis,
+            canvasY = yVis,
+            canvasW = fw,
+            canvasH = fh,
+            dragFrame = dragFrame,
+            nudgeX = nudgeX,
+            nudgeY = nudgeY,
+            viewportWidthDp = viewportWidthDp,
+            viewportHeightDp = viewportHeightDp,
+            contentW = contentSize.first,
+            contentH = contentSize.second,
+            draft = cropDraft,
+            onDraftChange = onCropDraftChange,
+            panDraft = cropPanDraft,
+            onPanChange = onCropPanChange,
+            moveCanvasMode = cropMoveCanvas,
+            onDragFrameChange = onDragFrameChange,
+            onDragActiveChange = onDragActiveChange,
+            actions = actions
+        )
+    }
+
+    // Canvas frame controls (blue): always on top, even while crop tool is open.
+    run {
     // Crisp selection border rendered outside opacity/clip so it is always visible and
     // aligned with the rotated corner handles even when opacity is low or corners are rounded.
     val isResizing = resizingCorner != 0
@@ -1527,7 +1829,99 @@ private fun BoxScope.MaskSelectionOverlay(
     }
 
     if (widgetVisible) {
-        corners.forEach { (id, pos) -> cornerHandle(id, pos) }
+        // Blue corner handles only outside crop so they never collide with cyan crop corners.
+        if (!cropActive) {
+            corners.forEach { (id, pos) -> cornerHandle(id, pos) }
+        }
+
+        // Blue CANVAS MOVE bar on the top edge: easiest way to reposition the canvas
+        // frame anywhere on the mask, both in normal edit and inside the Crop tool.
+        val topMidX = centerX + (0f * cosR - (-fh / 2f) * sinR)
+        val topMidY = centerY + (0f * sinR + (-fh / 2f) * cosR)
+        val barW = 108f
+        val barH = 32f
+        val barCx = topMidX.coerceIn(barW / 2f + 6f, (viewportWidthDp - barW / 2f - 6f).coerceAtLeast(barW / 2f + 6f))
+        val barCy = topMidY.coerceIn(barH / 2f + 6f, (viewportHeightDp - barH / 2f - 6f).coerceAtLeast(barH / 2f + 6f))
+        var movingBar by remember(widget.id) { mutableStateOf(false) }
+        Box(
+            modifier = Modifier
+                .offset { IntOffset((barCx - barW / 2f).dp.roundToPx(), (barCy - barH / 2f).dp.roundToPx()) }
+                .size(barW.dp, barH.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (movingBar) Color(0xFF1B4F8A) else Color(0xE6101A24))
+                .border(2.dp, if (movingBar) activeGreen else accentBlue, RoundedCornerShape(16.dp))
+                .pointerInput(widget.id) {
+                    var start: FloatArray? = null
+                    var accX = 0f
+                    var accY = 0f
+                    detectDragGestures(
+                        onDragStart = {
+                            val w = latestWidget
+                            val df = latestDragFrame
+                            start = floatArrayOf(
+                                df?.get(0) ?: w.offsetXDp,
+                                df?.get(1) ?: w.offsetYDp,
+                                df?.get(2) ?: w.displayFrameSize().first,
+                                df?.get(3) ?: w.displayFrameSize().second
+                            )
+                            accX = 0f; accY = 0f
+                            movingBar = true
+                            latestOnDragActiveChange(true)
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val s = start ?: return@detectDragGestures
+                            val dx = with(density) { dragAmount.x.toDp().value }
+                            val dy = with(density) { dragAmount.y.toDp().value }
+                            if (!dx.isFinite() || !dy.isFinite()) return@detectDragGestures
+                            accX += dx; accY += dy
+                            val nx = (s[0] + accX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                            val ny = (s[1] + accY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                            latestOnDragFrameChange(floatArrayOf(nx, ny, s[2], s[3]))
+                        },
+                        onDragEnd = {
+                            val s = start
+                            movingBar = false
+                            latestOnDragActiveChange(false)
+                            if (s != null && (accX != 0f || accY != 0f)) {
+                                latestActions.onMove(
+                                    (s[0] + accX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
+                                    (s[1] + accY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                )
+                            } else {
+                                latestOnDragFrameChange(null)
+                            }
+                            start = null
+                        },
+                        onDragCancel = {
+                            movingBar = false
+                            latestOnDragActiveChange(false)
+                            latestOnDragFrameChange(null)
+                            start = null
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    Icons.Default.DragIndicator,
+                    contentDescription = "Move canvas",
+                    tint = if (movingBar) activeGreen else accentBlue,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    "MOVE CANVAS",
+                    color = if (movingBar) activeGreen else Color(0xFF9CC7FF),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
     }
 
     // Live dimension badge while dragging a corner handle.
@@ -1583,6 +1977,10 @@ private fun BoxScope.MaskSelectionOverlay(
             cropActive = cropActive,
             cropDraft = cropDraft,
             cropDirty = cropDirty,
+            cropPanDraft = cropPanDraft,
+            onCropPanChange = onCropPanChange,
+            cropMoveCanvas = cropMoveCanvas,
+            onCropMoveCanvasChange = onCropMoveCanvasChange,
             onStartCrop = onStartCrop,
             onCropDraftChange = onCropDraftChange,
             onApplyCrop = onApplyCrop,
@@ -1609,6 +2007,10 @@ private fun MaskEditorPanel(
     cropActive: Boolean,
     cropDraft: FloatArray?,
     cropDirty: Boolean,
+    cropPanDraft: FloatArray?,
+    onCropPanChange: (Float, Float) -> Unit,
+    cropMoveCanvas: Boolean,
+    onCropMoveCanvasChange: (Boolean) -> Unit,
     onStartCrop: () -> Unit,
     onCropDraftChange: (FloatArray) -> Unit,
     onApplyCrop: () -> Unit,
@@ -1892,47 +2294,76 @@ private fun MaskEditorPanel(
                 }
 
                 when (tab) {
-                    // CROP TAB — direct-manipulation crop frame on the canvas
+                    // CROP TAB — canvas window crop (hide-only) + widget pan inside canvas
                     0 -> {
                         Text(
-                            "Drag the cyan frame over the widget to choose what stays; pull its corners to resize.",
+                            "Cyan window hides outside area. Drag widget = move it inside canvas; 2 fingers = pan anywhere; cyan edge = move window; corners = resize freely. Blue frame / MOVE CANVAS bar = canvas.",
                             color = subtleText,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.sp,
-                            maxLines = 2
+                            maxLines = 4
                         )
-                        val d = if (cropActive) cropDraft ?: floatArrayOf(0.2f, 0.2f, 0.6f, 0.6f)
-                        else floatArrayOf(widget.cropX, widget.cropY, widget.cropWidth, widget.cropHeight)
-                        val contentAspect = contentSize.first / contentSize.second.coerceAtLeast(1f)
+                        val curDraft = if (cropActive) cropDraft else computeCropWindowNorm(widget, dispW, dispH, contentSize.first, contentSize.second)
+                        val d = curDraft ?: floatArrayOf(0f, 0f, 1f, 1f)
                         fun setDraft(next: FloatArray) {
                             if (!cropActive) onStartCrop()
                             onCropDraftChange(next)
                         }
                         fun setAspect(targetRatio: Float?) {
-                            var cw = d[2]
-                            var ch = if (targetRatio == null) 1f else (cw * contentAspect) / targetRatio
-                            if (ch > 1f) {
-                                ch = 1f
-                                cw = if (targetRatio == null) 1f else (targetRatio * ch / contentAspect).coerceAtMost(1f)
+                            if (targetRatio == null) {
+                                setDraft(floatArrayOf(0f, 0f, 1f, 1f))
+                                return
                             }
+                            val minWN = (minOf(14f, dispW * 0.5f) / dispW).coerceIn(0.01f, 1f)
+                            val minHN = (minOf(14f, dispH * 0.5f) / dispH).coerceIn(0.01f, 1f)
+                            // Largest window of this dp aspect that fits inside the canvas frame.
+                            var hDp = minOf(dispH, dispW / targetRatio).coerceAtLeast(14f)
+                            var wDp = (hDp * targetRatio).coerceAtLeast(14f)
+                            if (wDp > dispW) {
+                                wDp = dispW
+                                hDp = wDp / targetRatio
+                            }
+                            val cw = (wDp / dispW).coerceIn(minWN, 1f)
+                            val ch = (hDp / dispH).coerceIn(minHN, 1f)
                             val centerX = d[0] + d[2] / 2f
                             val centerY = d[1] + d[3] / 2f
                             setDraft(
                                 floatArrayOf(
                                     (centerX - cw / 2f).coerceIn(0f, (1f - cw).coerceAtLeast(0f)),
                                     (centerY - ch / 2f).coerceIn(0f, (1f - ch).coerceAtLeast(0f)),
-                                    cw.coerceIn(0.05f, 1f),
-                                    ch.coerceIn(0.05f, 1f)
+                                    cw,
+                                    ch
                                 )
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                            ActionChip("Full", icon = Icons.Filled.CropFree, active = d[2] > 0.995f && d[3] > 0.995f) {
-                                setDraft(floatArrayOf(0f, 0f, 1f, 1f))
+                            ActionChip("Full", icon = Icons.Filled.CropFree, active = d[2] > 0.995f && d[3] > 0.995f && d[0] < 0.005f && d[1] < 0.005f) {
+                                setAspect(null)
                             }
                             ActionChip("1:1", icon = Icons.Filled.CropSquare) { setAspect(1f) }
                             ActionChip("16:9", icon = Icons.Filled.Crop169) { setAspect(16f / 9f) }
                             ActionChip("4:3", icon = Icons.Filled.CropLandscape) { setAspect(4f / 3f) }
+                        }
+                        // Move target toggle: single-finger drag moves widget vs moves canvas frame.
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text("Drag:", color = labelText, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            ActionChip("Widget", icon = Icons.Filled.OpenWith, active = !cropMoveCanvas) {
+                                onCropMoveCanvasChange(false)
+                            }
+                            ActionChip("Canvas", icon = Icons.Filled.CropFree, active = cropMoveCanvas) {
+                                onCropMoveCanvasChange(true)
+                            }
+                        }
+                        // Widget zoom inside canvas + recenter widget inside canvas (no window move).
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            ActionChip("", icon = Icons.Filled.Remove) { actions.onZoomChange(1f / 1.15f) }
+                            ActionChip("${(zoom * 100).roundToInt()}%", icon = Icons.Filled.ZoomIn, active = kotlin.math.abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
+                            ActionChip("", icon = Icons.Filled.Add) { actions.onZoomChange(1.15f) }
+                            Spacer(Modifier.weight(1f))
+                            ActionChip("Center widget", icon = Icons.Filled.CenterFocusStrong) {
+                                if (cropActive) onCropPanChange(0f, 0f)
+                                else actions.onUpdate { it.copy(contentOffsetXDp = 0f, contentOffsetYDp = 0f) }
+                            }
                         }
                         if (cropActive) {
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1944,18 +2375,19 @@ private fun MaskEditorPanel(
                                 }
                             }
                         } else {
-                            ActionChip("Open crop frame", icon = Icons.Filled.Crop, active = true) { onStartCrop() }
+                            ActionChip("Open crop window", icon = Icons.Filled.Crop, active = true) { onStartCrop() }
                         }
                         Text(
-                            "${if (cropActive) "Selection" else "Current crop"} ${(d[2] * 100).roundToInt()}% × ${(d[3] * 100).roundToInt()}% of widget",
+                            "Window ${(d[2] * 100).roundToInt()}% × ${(d[3] * 100).roundToInt()}% of canvas (${(d[2] * dispW).roundToInt()}×${(d[3] * dispH).roundToInt()}dp)",
                             color = activeGreen,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.sp
                         )
                     }
 
-                    // TRANSFORM TAB (Zoom, Scale Mode, Rotate, Flip, Align)
+                    // TRANSFORM TAB (Widget Zoom inside canvas, Scale Mode, Rotate, Flip, Canvas Align/Nudge)
                     1 -> {
+                        Text("Zoom scales the widget inside the canvas (canvas frame size stays fixed).", color = subtleText, fontSize = 9.sp, maxLines = 2)
                         EditorSlider(Icons.Filled.ZoomIn, "Zoom", zoom, 0.5f..3f, "${(zoom * 100).roundToInt()}%", actions.onBeginEdit) { v ->
                             actions.onSetZoom(v)
                         }
@@ -2014,6 +2446,13 @@ private fun MaskEditorPanel(
                                 val targetY = (scrollYDp + (viewportHeightDp - dispH) / 2f).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                                 actions.onMove(widget.offsetXDp, targetY)
                             }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text("Canvas:", color = labelText, fontSize = 10.sp)
+                            ActionChip("←", icon = Icons.Filled.KeyboardArrowUp, rotateIconDeg = 90f) { actions.onMove(widget.offsetXDp - 10f, widget.offsetYDp) }
+                            ActionChip("→", icon = Icons.Filled.KeyboardArrowUp, rotateIconDeg = -90f) { actions.onMove(widget.offsetXDp + 10f, widget.offsetYDp) }
+                            ActionChip("↑", icon = Icons.Filled.KeyboardArrowUp) { actions.onMove(widget.offsetXDp, widget.offsetYDp - 10f) }
+                            ActionChip("↓", icon = Icons.Filled.KeyboardArrowDown) { actions.onMove(widget.offsetXDp, widget.offsetYDp + 10f) }
                         }
                     }
 
@@ -2152,10 +2591,14 @@ private fun MaskEditorPanel(
                 ) {
                     ToolbarIcon(Icons.Filled.Undo, "Undo", enabled = actions.canUndo, onClick = actions.onUndo)
                     ToolbarIcon(Icons.Filled.RestartAlt, "Reset") {
+                        if (cropActive) onDiscardCrop()
                         actions.onBeginEdit()
                         actions.onUpdate { w ->
                             w.copy(
                                 cropX = 0f, cropY = 0f, cropWidth = 1f, cropHeight = 1f,
+                                cropModel = 2,
+                                cropWinX = 0f, cropWinY = 0f, cropWinW = 1f, cropWinH = 1f,
+                                contentOffsetXDp = 0f, contentOffsetYDp = 0f,
                                 maskZoom = 1f, scaleContent = true,
                                 backgroundMode = 0, backgroundColorArgb = null,
                                 textColorArgb = null, forceWhiteText = false,
