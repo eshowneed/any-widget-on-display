@@ -1687,6 +1687,14 @@ private fun MaskEditorPanel(
                                 it.copy(cropHeight = ch, cropY = (center - ch / 2f).coerceIn(0f, (1f - ch).coerceAtLeast(0f)))
                             }
                         }
+                        if (widget.cropWidth >= 0.98f || widget.cropHeight >= 0.98f) {
+                            Text(
+                                "Crop spans full widget — Left/Top locked",
+                                color = subtleText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp
+                            )
+                        }
                     }
 
                     // TRANSFORM TAB (Zoom, Scale Mode, Rotate, Flip, Align)

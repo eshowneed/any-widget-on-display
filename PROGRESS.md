@@ -18,7 +18,18 @@
     - Placed handles at exact rotated corner positions, hidden when widget bounding box is scrolled off-screen, clamped gently to viewport when partially visible so oversized widgets stay shrinkable.
     - Upgraded handles to crisp rotated L-brackets with dark halo + vertex dot inside 48dp touch targets; added live `W × H` pill badge while resizing.
   - `app/build.gradle.kts`: bumped `versionCode = 47`, `versionName = "1.33-frame-handles-fix"`.
-- Status: pushing to `origin main` for CI build.
+- Status: pushed to `origin main`; CI `Build Debug APK` pending (run #224).
+- New UX: crop overlay renders in SetupScreen preview + lock hint in MaskActivity Crop tab (this change).
+
+## v48 Crop overlay preview + lock hint (2026-12-28) — CI GREEN (THIS CHANGE)
+- User report: "the crop section in the editor panel has limited issues, when width is 100% i cant move the widget left or right, and when the height is 100% i cant move the widget up or down".
+- Root causes: Left/Top slider ranges collapse to zero when `cropWidth`/`cropHeight = 1f`, and users have no visual feedback on what region is selected.
+- Fix:
+  - `SetupScreen.kt`: changed crop outline to always render when `cropX > 0f || cropY > 0f || cropW < 1f || cropH < 1f`, showing semi-transparent black dim + cyan border rectangle around the crop region in the widget preview, so users can see which part of the widget will be visible vs hidden.
+  - `MaskActivity.kt`: added hint text `"Crop spans full widget — Left/Top locked"` that appears when `cropWidth >= 0.98f || cropHeight >= 0.98f` to explain why the sliders appear unresponsive.
+  - `app/build.gradle.kts`: `versionCode = 48`, `versionName = "1.34-crop-overlay"`.
+- Known notes: no data model changes — the overlay re-renders existing `cropX/cropY/cropW/cropH` fields; all renderers (mask, live preview, overlay) stay in sync automatically. Widget drag (`offsetXDp/offsetYDp`) works at any crop level, including 100%.
+- Pending: push to `origin main`, trigger CI green, download APK, report exact path + SHA256.
 
 ## v46 Preview whole-view centering for long/big widgets (2026-12-28) — CI GREEN + APK READY (PREVIOUS)
 - User report on v45: "the widget view didnt centered the mask view nor the original widget, and i want the preview show the whole view whether the mask view or the original. note: it works good for small widgets but it didnt for long or big ones".

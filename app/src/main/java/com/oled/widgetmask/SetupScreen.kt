@@ -1200,7 +1200,7 @@ private fun WidgetPreview(
                             },
                         onUpdate = styleHostView
                     )
-                    if (showCropOutline && !applyCrop && (cropX > 0f || cropY > 0f || cropW < 1f || cropH < 1f)) {
+                    if (cropX > 0f || cropY > 0f || cropW < 1f || cropH < 1f) {
                         Box(
                             modifier = Modifier
                                 .offset(
@@ -1208,7 +1208,8 @@ private fun WidgetPreview(
                                     (offY + cropY * cH * scale).dp
                                 )
                                 .size((cropW * cW * scale).dp, (cropH * cH * scale).dp)
-                                .border(1.dp, OledPalette.Cyan)
+                                .background(Color.Black.copy(alpha = 0.3f))
+                                .border(1.dp, OledPalette.Cyan, RoundedCornerShape(4.dp))
                         )
                     }
                 }
