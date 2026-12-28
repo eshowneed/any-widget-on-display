@@ -1,4 +1,4 @@
-﻿# AGENTS.md
+# AGENTS.md
 
 ## What this repo is
 - Native Android app (`com.oled.widgetmask`, Kotlin + Jetpack Compose) that hosts user-picked AppWidgets on a pure-black OLED mask.
@@ -25,11 +25,12 @@
 
 ## Working rules (always follow)
 - **Update `PROGRESS.md` continuously while working** â€” after every meaningful step/finding/decision, not only at the end. The user may run out of quota without warning; `PROGRESS.md` must always show the current state, what was just done, what is pending, and exact local paths/IDs. Add short dated sections for new investigations instead of only rewriting old text.
+- `PROGRESS.md` is a **private local working log** and is intentionally gitignored (`/PROGRESS.md` in `.gitignore`, untracked on public GitHub). Never `git add` or push it; keep updating it locally only.
 - When the user says "keep for later", add it to both `PROGRESS.md` and the "User-requested backlog" section here immediately.
 
 ## Working notes
 - Trust source + CI over docs. `README.md`, `PROJECT_MAP.md`, and `PROGRESS.md` carry project history/status; update them when a verified change makes them stale. Check `PROGRESS.md` for the latest device-verified/pending behavior before reworking mask interactions.
-- Current handoff state (2026-12-24): remote `main` is on v28/`1.16-preview-parity` (CI run #189 green, commit `b218a49`; signing cert identical to v27: `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b`). Local APK: `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.16-preview-parity-v28-run189.apk` (SHA256 `8830E436EB5A70CA22DBCB00076A398B849CBA474903804B2711247D85D2494B`). Fixes v27 report: double-shrunk host view (`requiredSize` in mask, card/live preview, visual crop editor), uniform Frame/Content scaling + exact preview parity, full-size crop editor after Reset, edge bleed with on-screen handles/tool palette, force-reload spinner, and app-icon-only picker grid with drill-down + search. v27 (run #185, `e975d0b`) fixed the AdapterView `setOnClickListener` crash loop and was device-verified via adb over v26. Pending: on-device verification of v28 (device disconnected at last check).
+- Current handoff state (2026-12-28): remote `main` is on v49/`1.35-canvas-crop-tool` (CI run #227 green, commit `63fd338`, APK artifact `18049278797`; signing cert unchanged `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b`). v49 replaces the Crop sliders with an interactive cyan crop frame spawned centered on the mask canvas (drag over widget, 4 corner resize handles, aspect presets, Apply/Cancel) while keeping the outer frame drag/resize untouched. v48 added the crop selection outline in ORIGINAL card previews; v47 fixed rotation-aware corner handles; v46 centered whole MASK VIEW / ORIGINAL previews for large widgets. Local APK path + SHA256 are recorded in the private `PROGRESS.md`.
 - Reliable push method (verified 2026-12-24): bundled GitHub Desktop git at `C:\Users\Monib\AppData\Local\GitHubDesktop\app-4.0.0\resources\app\git\cmd\git.exe`, temp clone `C:\Users\Monib\AppData\Local\Temp\awod-build` (origin `eshowneed/any-widget-on-display`, credential.helper=manager). Copy changed files into clone, `git add -A && git commit -m ... && git push origin main`. Avoid browser web-editor paste (creates empty/duplicated commits).
 
 ## User-requested backlog / status

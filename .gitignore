@@ -9,3 +9,5 @@
 .cxx
 local.properties
 app/build/
+# Private local working log — never publish to GitHub
+/PROGRESS.md
