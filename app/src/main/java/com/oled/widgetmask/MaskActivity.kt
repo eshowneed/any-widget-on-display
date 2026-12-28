@@ -412,7 +412,7 @@ private fun MaskScreen(
     fun startCropDraft(w: MaskWidget) {
         val (fw, fh) = w.displayFrameSize()
         val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(w.appWidgetId))
-        val win = computeCropWindowNorm(w, fw, fh, bw, bh)
+        val win = computeCropWindowNorm(w, fw, fh, bw.toFloat(), bh.toFloat())
         val px = w.contentOffsetXDp
         val py = w.contentOffsetYDp
         cropDraft = win.copyOf()
@@ -440,7 +440,7 @@ private fun MaskScreen(
         if (d != null) {
             val (fw, fh) = w.displayFrameSize()
             val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(w.appWidgetId))
-            val win = computeCropWindowNorm(w, fw, fh, bw, bh, d)
+            val win = computeCropWindowNorm(w, fw, fh, bw.toFloat(), bh.toFloat(), d)
             val px = (p?.getOrNull(0) ?: w.contentOffsetXDp).coerceIn(-2000f, 2000f)
             val py = (p?.getOrNull(1) ?: w.contentOffsetYDp).coerceIn(-2000f, 2000f)
             applyWidgetEdit(w) {
