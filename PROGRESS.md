@@ -18,10 +18,21 @@
     - Placed handles at exact rotated corner positions, hidden when widget bounding box is scrolled off-screen, clamped gently to viewport when partially visible so oversized widgets stay shrinkable.
     - Upgraded handles to crisp rotated L-brackets with dark halo + vertex dot inside 48dp touch targets; added live `W × H` pill badge while resizing.
   - `app/build.gradle.kts`: bumped `versionCode = 47`, `versionName = "1.33-frame-handles-fix"`.
-- Status: pushed to `origin main`; CI `Build Debug APK` pending (run #224).
-- New UX: crop overlay renders in SetupScreen preview + lock hint in MaskActivity Crop tab (this change).
+- Status: pushed to `origin main` (`a34f5ce`); CI `Build Debug APK` run **#225** green (local APK not downloaded for v47).
 
-## v48 Crop overlay preview + lock hint (2026-12-28) — CI GREEN (THIS CHANGE)
+## v49 Canvas crop tool (2026-12-28) — IN PROGRESS (THIS CHANGE)
+- User clarification (rejected v48 as cosmetic): "the frame in the mask now have to be as a 'canva' and the widget inside it, when i click on crop icon a new frame (just for cropping) will appears in the middle of the 'canve' that will let me select with it where ever i want of the widget inside the canva". Frame (`widthDp/heightDp/offsetXDp/offsetYDp`) stays intact; crop only selects which portion of widget content is visible inside the canvas; frame drag/resize remains completely separate.
+- Implementation in `MaskActivity.kt`:
+  - New state in `MaskScreen`: `cropToolActive`, `cropDraft` (normalized `[x, y, w, h]`), plus `startCropDraft`/`commitCropDraft`/`discardCropDraft`/`isCropDraftEdited`. Entering Crop tab spawns a centered 60%×60% draft (`0.2, 0.2, 0.6, 0.6`); Apply commits to `cropX/cropY/cropWidth/cropHeight`; Cancel discards; Done/tab switch/empty-space tap commits if edited, else discards.
+  - `MaskWidgetItem`: added `cropPreview`, `cropDraft`, `onCropDraftChange`. While crop tool is active, renders the full widget content fitted centered in the canvas (instead of the cropped transform) and disables its own frame-drag/tap gestures so the crop frame owns touches.
+  - New `CropToolFrame` composable drawn inside the canvas frame: dims everything outside the selection, cyan border, draggable interior (moves selection anywhere over widget), 4 corner resize handles pinning the opposite corner; all coordinates are canvas-local dp so rotation/clip are inherited automatically and flip is not mirrored.
+  - `MaskSelectionOverlay`: suppresses frame border and corner handles while `cropActive` (editor panel stays visible); passes crop callbacks + `contentSize` to `MaskEditorPanel`.
+  - `MaskEditorPanel`: Crop tab replaced with crop-tool instructions, Full/1:1/16:9/4:3 aspect presets operating on the draft, Apply/Cancel chips, live selection percentage readout; old Left/Top/Width/Height sliders and v48 lock hint removed. `MaskToolLegend` updated.
+  - No data model changes — existing `cropX/cropY/cropWidth/cropHeight` fields reused; `SetupScreen.kt` v48 ORIGINAL-preview crop outline retained as a view of the applied selection.
+  - `app/build.gradle.kts`: `versionCode = 49`, `versionName = "1.35-canvas-crop-tool"`.
+- Status: source edits + brace balance check done; pending push to `origin main`, CI green, download APK, report exact path + SHA256.
+
+## v48 Crop overlay preview + lock hint (2026-12-28) — CI GREEN + APK READY (SUPERSEDED BY v49 UI)
 - User report: "the crop section in the editor panel has limited issues, when width is 100% i cant move the widget left or right, and when the height is 100% i cant move the widget up or down".
 - Root causes: Left/Top slider ranges collapse to zero when `cropWidth`/`cropHeight = 1f`, and users have no visual feedback on what region is selected.
 - Fix:
@@ -29,7 +40,10 @@
   - `MaskActivity.kt`: added hint text `"Crop spans full widget — Left/Top locked"` that appears when `cropWidth >= 0.98f || cropHeight >= 0.98f` to explain why the sliders appear unresponsive.
   - `app/build.gradle.kts`: `versionCode = 48`, `versionName = "1.34-crop-overlay"`.
 - Known notes: no data model changes — the overlay re-renders existing `cropX/cropY/cropW/cropH` fields; all renderers (mask, live preview, overlay) stay in sync automatically. Widget drag (`offsetXDp/offsetYDp`) works at any crop level, including 100%.
-- Pending: push to `origin main`, trigger CI green, download APK, report exact path + SHA256.
+- Pushed commit `ff617d2` (`v48: visual crop overlay in preview + full-crop lock hint`) to `origin main`. CI `Build Debug APK` run **#226** (ID `52290637163`) **SUCCESS** (job `build` success, `Verify APK signing certificate` step passed); artifact `oled-widget-mask-debug-apk` id `18046224861`.
+- Verified APK v2 signing cert SHA-256 `803e573d3986d00a56bb070244e093860befbe19eb321b0fc340beb9da65872b` — identical to v44/v46, so installable as an update over existing builds.
+- **Local APK (give to user for testing):** `C:\Users\Monib\Documents\Default Project\latest-apk\any-widget-on-display-1.34-crop-overlay-v48-run226.apk` (16,604,216 bytes, SHA256 `50C5FE7F2BF7F77A3A3A6BF8652F602D89CD0205600B3F7B578FCCAFC7239E50`).
+- Pending: on-device confirmation that the crop rectangle hint + overlay are visible and clear.
 
 ## v46 Preview whole-view centering for long/big widgets (2026-12-28) — CI GREEN + APK READY (PREVIOUS)
 - User report on v45: "the widget view didnt centered the mask view nor the original widget, and i want the preview show the whole view whether the mask view or the original. note: it works good for small widgets but it didnt for long or big ones".
