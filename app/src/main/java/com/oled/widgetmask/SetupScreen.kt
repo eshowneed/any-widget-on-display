@@ -113,7 +113,10 @@ import com.oled.widgetmask.widget.scaled
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1003,6 +1006,10 @@ private fun WidgetPreview(
     val hostView = remember(widget.appWidgetId, info) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
     }
+    // Some large providers declare a big minWidth/minHeight but inflate a smaller
+    // wrap_content layout. Track the real drawn content bounds so previews center/fit
+    // the visible widget instead of empty host padding.
+    var contentBounds by remember(widget.appWidgetId) { mutableStateOf<android.graphics.RectF?>(null) }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     BoxWithConstraints(modifier = modifier.clipToBounds().background(Color.Black)) {
@@ -1018,6 +1025,10 @@ private fun WidgetPreview(
         } else {
             val boxW = maxWidth.value
             val boxH = maxHeight.value
+            val cLeft = contentBounds?.left ?: 0f
+            val cTop = contentBounds?.top ?: 0f
+            val cW = (contentBounds?.width() ?: baseW.toFloat()).coerceAtLeast(1f)
+            val cH = (contentBounds?.height() ?: baseH.toFloat()).coerceAtLeast(1f)
             val cropX = widget.cropX.coerceIn(0f, 1f)
             val cropY = widget.cropY.coerceIn(0f, 1f)
             val cropW = widget.cropWidth.coerceIn(0.02f, 1f)
@@ -1045,28 +1056,65 @@ private fun WidgetPreview(
                 view.isLongClickable = false
                 view.isFocusable = false
                 view.isFocusableInTouchMode = false
+                // Post after Android layout so the inflated RemoteViews child has real bounds.
+                view.post {
+                    val b = hostManager.hostContentBoundsDp(view)
+                    val old = contentBounds
+                    val changed = when {
+                        b == null && old != null -> true
+                        b != null && old == null -> true
+                        b != null && old != null ->
+                            abs(b.left - old.left) > 1f || abs(b.top - old.top) > 1f ||
+                                abs(b.width() - old.width()) > 1f || abs(b.height() - old.height()) > 1f
+                        else -> false
+                    }
+                    if (changed) contentBounds = b
+                }
             }
 
             if (showAsMask) {
                 // Mirror MaskActivity: frame = displayFrameSize (settings size * maskZoom),
-                // transform uses maskZoom as native cap. Fit that WHOLE frame uniformly into
-                // the preview box, centered, and clip the host to it so Frame-only overflow
-                // matches the mask exactly. Card previews never apply stale previewZoom/pan.
+                // transform uses maskZoom as native cap. Fit the *visible content* inside that
+                // frame uniformly centered into the preview box (not the whole frame with its
+                // black margins), so long/big widgets show their whole view centered and large.
+                // Card previews never apply stale previewZoom/pan.
                 val (frameW, frameH) = widget.displayFrameSize()
+                val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
                 val maskT = computeWidgetTransform(
-                    baseW = baseW.toFloat(),
-                    baseH = baseH.toFloat(),
+                    baseW = cW,
+                    baseH = cH,
                     frameW = frameW,
                     frameH = frameH,
                     scaleContent = widget.scaleContent,
                     cropX = effCropX, cropY = effCropY, cropW = effCropW, cropH = effCropH,
                     nativeScaleCap = widget.maskZoom.coerceIn(0.5f, 3f)
                 )
-                val fit = minOf(boxW / frameW.coerceAtLeast(1f), boxH / frameH.coerceAtLeast(1f)).coerceAtLeast(0.01f)
+                // Shift from content-local coordinates to host-view coordinates.
+                val hostTx = maskT.translationXDp - cLeft * maskT.scaleX
+                val hostTy = maskT.translationYDp - cTop * maskT.scaleY
+                // Visible content rectangle inside the mask frame (frame coords, 0..frameW/H).
+                val visLeft = maxOf(0f, maskT.translationXDp)
+                val visTop = maxOf(0f, maskT.translationYDp)
+                val visRight = maxOf(visLeft + 1f, minOf(frameW, maskT.translationXDp + cW * maskT.scaleX))
+                val visBottom = maxOf(visTop + 1f, minOf(frameH, maskT.translationYDp + cH * maskT.scaleY))
+                val visW = visRight - visLeft
+                val visH = visBottom - visTop
+                var fit = minOf(boxW / visW, boxH / visH).coerceAtLeast(0.01f)
+                // When rotated, shrink so the entire rotated frame fits in the card box.
+                if (rotDeg != 0f) {
+                    val rad = Math.toRadians(rotDeg.toDouble())
+                    val c = abs(cos(rad)).toFloat()
+                    val s = abs(sin(rad)).toFloat()
+                    val rotW = frameW * fit * c + frameH * fit * s
+                    val rotH = frameW * fit * s + frameH * fit * c
+                    fit *= minOf(boxW / rotW.coerceAtLeast(1f), boxH / rotH.coerceAtLeast(1f)).coerceAtMost(1f)
+                }
                 val dispW = frameW * fit
                 val dispH = frameH * fit
-                val offX = (boxW - dispW) / 2f
-                val offY = (boxH - dispH) / 2f
+                // Center the visible content when unrotated; center the frame when rotated so
+                // the rotated rectangle stays inside the preview box.
+                val offX = if (rotDeg == 0f) boxW / 2f - (visLeft + visW / 2f) * fit else (boxW - dispW) / 2f
+                val offY = if (rotDeg == 0f) boxH / 2f - (visTop + visH / 2f) * fit else (boxH - dispH) / 2f
                 val radiusDp = (widget.cornerRadiusDp.coerceIn(0f, 48f) * fit)
                 Box(
                     modifier = Modifier
@@ -1074,7 +1122,7 @@ private fun WidgetPreview(
                         .size(dispW.dp, dispH.dp)
                         .graphicsLayer {
                             alpha = widget.opacity.coerceIn(0.1f, 1f)
-                            rotationZ = widget.rotationDeg.coerceIn(-180f, 180f)
+                            rotationZ = rotDeg
                         }
                         .then(
                             if (radiusDp > 0f) Modifier.clip(RoundedCornerShape(radiusDp.dp))
@@ -1102,8 +1150,8 @@ private fun WidgetPreview(
                                     transformOrigin = TransformOrigin(0f, 0f)
                                     scaleX = maskT.scaleX * fit
                                     scaleY = maskT.scaleY * fit
-                                    translationX = maskT.translationXDp * fit * pxPerDp
-                                    translationY = maskT.translationYDp * fit * pxPerDp
+                                    translationX = hostTx * fit * pxPerDp
+                                    translationY = hostTy * fit * pxPerDp
                                 },
                             onUpdate = styleHostView
                         )
@@ -1132,16 +1180,11 @@ private fun WidgetPreview(
                     }
                 }
             } else {
-                // Original widget: full unstyled widget, uniformly contained & centered.
-                val t = computeWidgetTransform(
-                    baseW = baseW.toFloat(),
-                    baseH = baseH.toFloat(),
-                    frameW = boxW,
-                    frameH = boxH,
-                    scaleContent = true,
-                    cropX = 0f, cropY = 0f, cropW = 1f, cropH = 1f,
-                    nativeScaleCap = 1f
-                )
+                // Original widget: full unstyled widget, uniformly contained & centered in the
+                // preview box regardless of how long or big the widget is.
+                val scale = minOf(boxW / cW, boxH / cH).coerceAtLeast(0.01f)
+                val offX = boxW / 2f - (cLeft + cW / 2f) * scale
+                val offY = boxH / 2f - (cTop + cH / 2f) * scale
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
                     WidgetHostSurface(
                         hostManager = hostManager,
@@ -1150,10 +1193,10 @@ private fun WidgetPreview(
                             .requiredSize(baseW.dp, baseH.dp)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(0f, 0f)
-                                scaleX = t.scaleX
-                                scaleY = t.scaleY
-                                translationX = t.translationXDp * pxPerDp
-                                translationY = t.translationYDp * pxPerDp
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offX * pxPerDp
+                                translationY = offY * pxPerDp
                             },
                         onUpdate = styleHostView
                     )
@@ -1161,10 +1204,10 @@ private fun WidgetPreview(
                         Box(
                             modifier = Modifier
                                 .offset(
-                                    (t.translationXDp + cropX * baseW * t.scaleX).dp,
-                                    (t.translationYDp + cropY * baseH * t.scaleY).dp
+                                    (offX + cropX * cW * scale).dp,
+                                    (offY + cropY * cH * scale).dp
                                 )
-                                .size((cropW * baseW * t.scaleX).dp, (cropH * baseH * t.scaleY).dp)
+                                .size((cropW * cW * scale).dp, (cropH * cH * scale).dp)
                                 .border(1.dp, OledPalette.Cyan)
                         )
                     }

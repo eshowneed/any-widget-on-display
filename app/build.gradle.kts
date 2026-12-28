@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 45
-        versionName = "1.31-photo-editor-ux"
+        versionCode = 46
+        versionName = "1.32-centered-preview-fit"
 
         vectorDrawables {
             useSupportLibrary = true

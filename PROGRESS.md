@@ -1,6 +1,17 @@
 # PROGRESS
 
-## v45 Photo Editor Panel UX + Transform/Look Controls (2026-12-27) — CI GREEN + APK READY (LATEST)
+## v46 Preview whole-view centering for long/big widgets (2026-12-28) — LOCAL, PUSH/CI PENDING
+- User report on v45: "the widget view didnt centered the mask view nor the original widget, and i want the preview show the whole view whether the mask view or the original. note: it works good for small widgets but it didnt for long or big ones".
+- Root causes in `SetupScreen.WidgetPreview`:
+  1. MASK VIEW fitted the entire *mask frame* (including empty black margins) into the card box, so for long/big widgets the actual widget content became small and visually pushed aside; rotated frames were also clipped by the card box.
+  2. Transform assumed the inflated RemoteViews child fills the full provider `minWidth/minHeight` host view. Some large providers declare a big min size but inflate a smaller `wrap_content` layout, so visible content sat off-center (top-left) inside the host box.
+- Fix (preview only; MaskActivity interaction/layout untouched):
+  - `widget/WidgetHostManager.kt`: added `hostContentBoundsDp(view)` returning the real drawn bounds of the inflated child in dp (null when it fills the host or before layout).
+  - `SetupScreen.kt` `WidgetPreview`: MASK VIEW now computes the *visible content rectangle* inside the mask frame, fits and centers that uniformly in the card box, shrinks `fit` when `rotationDeg != 0` so the entire rotated frame fits, and applies content-bounds offset to the host transform. ORIGINAL fits and centers the whole unstyled content uniformly using the same content bounds, with crop outline aligned. Both modes show the whole view centered for small, long, and big widgets.
+  - `app/build.gradle.kts`: `versionCode = 46`, `versionName = "1.32-centered-preview-fit"`.
+- Status: local edits done, static-check only (no local Android SDK/Gradle). Next: push to `origin main`, verify CI green (same pinned signing cert), download APK to `latest-apk/`, device check + report exact local path.
+
+## v45 Photo Editor Panel UX + Transform/Look Controls (2026-12-27) — CI GREEN + APK READY (PREVIOUS)
 - User request: improve the mask editor panel to be more user-friendly (with icons) and provide more photo-editor-style control over the widget.
 - Changes:
   - `widget/MaskPrefs.kt`: added backward-compatible photo-editor fields on `MaskWidget` (parsed/encoded in JSON with defaults preserving existing widgets): `opacity` (0.1..1, default 1f), `rotationDeg` (‑180..180, default 0f), `flipX`/`flipY` (default false), `cornerRadiusDp` (0..48, default 0f).
