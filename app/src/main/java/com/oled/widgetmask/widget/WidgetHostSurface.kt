@@ -9,7 +9,27 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
+
+/**
+ * Measures the child at an exact fixed dp size (ignoring parent max constraints) and
+ * places its top-left corner at EXACT (0, 0) of the parent.
+ *
+ * Unlike [androidx.compose.foundation.layout.requiredSize], which centers an oversized
+ * child inside smaller parent bounds and silently shifts TransformOrigin(0, 0), this
+ * keeps crop clipping and preview transforms pixel-exact at every window/box size.
+ */
+fun Modifier.fixedTopStartSize(width: Dp, height: Dp): Modifier = this.layout { measurable, _ ->
+    val wPx = width.roundToPx().coerceAtLeast(1)
+    val hPx = height.roundToPx().coerceAtLeast(1)
+    val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
+    layout(0, 0) {
+        placeable.place(0, 0)
+    }
+}
 
 /**
  * Renders the single shared [AppWidgetHostView] for an app widget.

@@ -17,7 +17,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -58,6 +57,7 @@ import com.oled.widgetmask.ui.PixelSkipOverlay
 import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.WidgetHostManager
 import com.oled.widgetmask.widget.WidgetHostSurface
+import com.oled.widgetmask.widget.fixedTopStartSize
 import com.oled.widgetmask.widget.computeCropWindowNorm
 import com.oled.widgetmask.widget.computeWidgetTransform
 import com.oled.widgetmask.widget.displayFrameSize
@@ -188,7 +188,7 @@ class MaskOverlayService : LifecycleService(), SavedStateRegistryOwner, ViewMode
                                             surfacePriority = WidgetHostManager.SURFACE_PRIORITY_OVERLAY,
                                             modifier = Modifier
                                                 .align(Alignment.TopStart)
-                                                .requiredSize(baseWidth.dp, baseHeight.dp)
+                                                .fixedTopStartSize(baseWidth.dp, baseHeight.dp)
                                                 .graphicsLayer {
                                                     transformOrigin = TransformOrigin(0f, 0f)
                                                     scaleX = if (widget.flipX) -transform.scaleX else transform.scaleX

@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -63,6 +62,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -71,7 +71,9 @@ import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -115,6 +117,7 @@ import com.oled.widgetmask.widget.MaskPrefsRepo
 import com.oled.widgetmask.widget.MaskWidget
 import com.oled.widgetmask.widget.WidgetHostManager
 import com.oled.widgetmask.widget.WidgetHostSurface
+import com.oled.widgetmask.widget.fixedTopStartSize
 import com.oled.widgetmask.widget.computeCropWindowNorm
 import com.oled.widgetmask.widget.computeWidgetTransform
 import com.oled.widgetmask.widget.visibleWidgetCrop
@@ -841,28 +844,63 @@ fun SetupScreen(
                         }
                         if (showMaskHelp) {
                             Spacer(Modifier.height(12.dp))
-                            val helpItems = listOf(
-                                Triple(Icons.Filled.OpenWith, "View / Move", "Scroll to browse. Long-press a widget to enter edit mode, then drag to move it. Drag the blue MOVE CANVAS bar to reposition the canvas."),
-                                Triple(Icons.Filled.ZoomIn, "Resize / Zoom", "Drag any blue corner handle to resize the canvas frame. Use Transform tab zoom to scale widget content inside the frame."),
-                                Triple(Icons.Filled.Crop, "Crop window", "Open Crop tab: cyan window hides outside area. Drag corners to resize, drag edge to move window, drag inside to slide widget. Apply/Cancel saves or reverts."),
-                                Triple(Icons.Filled.Undo, "Undo / Reset", "Undo restores the last edit (also after Done, until app closes). Reset returns all widget settings to defaults."),
-                                Triple(Icons.Filled.Palette, "Style & Text", "Use Look/Text tabs for background, tint, opacity, corners and caption. Use preset color dots for background, tint and caption color."),
-                                Triple(Icons.Filled.Check, "Exit / Lock", "Double-tap empty space or press Back to exit mask. Tap empty space to deselect and lock.")
+                            val helpSections = listOf(
+                                "Canvas & Gestures" to listOf(
+                                    Triple(Icons.Filled.OpenWith, "Select & Reposition", "Scroll to browse. Long-press a widget to edit. While selected (in any tab), drag inside the canvas to reposition the widget inside the frame."),
+                                    Triple(Icons.Filled.DragIndicator, "Move Canvas Frame", "Drag the blue MOVE CANVAS pill above the top edge to move the whole frame anywhere on the mask."),
+                                    Triple(Icons.Filled.CropFree, "Resize Frame", "Drag any blue corner handle (outside the Crop tab) to resize the outer canvas frame.")
+                                ),
+                                "Crop Window" to listOf(
+                                    Triple(Icons.Filled.Crop, "Hide-Only Window", "Open the Crop tab: the cyan window hides outside area without zooming. Drag any of the 4 cyan corner knobs to resize, drag edges to move, or drag inside to slide the widget."),
+                                    Triple(Icons.Filled.Check, "Apply / Cancel", "Apply keeps the exact selected pixels in place. Cancel or Back reverts the draft.")
+                                ),
+                                "Zoom, Style & Text" to listOf(
+                                    Triple(Icons.Filled.ZoomIn, "Transform & Zoom", "Transform tab scales, rotates, flips, and aligns widget content inside the fixed canvas frame."),
+                                    Triple(Icons.Filled.Palette, "Custom Color Picker", "Look tab controls opacity, rounded corners, background, and widget tint. Tap Pick to open the color picker with hex & RGBA sliders."),
+                                    Triple(Icons.Filled.TextFields, "Caption Text", "Text tab adds a draggable caption with size, alignment, and full color picker.")
+                                ),
+                                "History & Exit" to listOf(
+                                    Triple(Icons.Filled.Undo, "Undo History", "Undo restores previous edits even after tapping Done and reselecting (kept until the app closes)."),
+                                    Triple(Icons.Filled.RestartAlt, "Reset All", "Reset restores size, crop, position, zoom, colors, opacity, rotation, and caption to defaults."),
+                                    Triple(Icons.Filled.Check, "Lock & Exit", "Tap empty space to deselect and lock. Double-tap empty space or press Back to exit the mask.")
+                                )
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                helpItems.forEach { (icon, title, body) ->
-                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                                        Box(
-                                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(OledPalette.Cyan.copy(alpha = 0.10f)).border(1.dp, OledPalette.Border, RoundedCornerShape(8.dp)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(icon, contentDescription = null, tint = OledPalette.Cyan, modifier = Modifier.size(15.dp))
-                                        }
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(title, style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(body, style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                helpSections.forEach { (sectionTitle, items) ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF0A111A))
+                                            .border(1.dp, OledPalette.Border.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = sectionTitle.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OledPalette.Cyan,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        items.forEach { (icon, title, body) ->
+                                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(OledPalette.Cyan.copy(alpha = 0.14f))
+                                                        .border(1.dp, OledPalette.Cyan.copy(alpha = 0.35f), RoundedCornerShape(8.dp)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(icon, contentDescription = null, tint = OledPalette.Cyan, modifier = Modifier.size(16.dp))
+                                                }
+                                                Spacer(Modifier.width(10.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(title, style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                    Spacer(Modifier.height(1.dp))
+                                                    Text(body, style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1162,14 +1200,21 @@ private fun WidgetPreview(
                     val rad = Math.toRadians(rotDeg.toDouble())
                     val c = abs(cos(rad)).toFloat()
                     val s = abs(sin(rad)).toFloat()
-                    val rotW = frameW * fit * c + frameH * fit * s
-                    val rotH = frameW * fit * s + frameH * fit * c
+                    val rotW = visW * fit * c + visH * fit * s
+                    val rotH = visW * fit * s + visH * fit * c
                     fit *= minOf(boxW / rotW.coerceAtLeast(1f), boxH / rotH.coerceAtLeast(1f)).coerceAtMost(1f)
                 }
                 val dispW = frameW * fit
                 val dispH = frameH * fit
-                val offX = if (rotDeg == 0f) boxW / 2f - (visLeft + visW / 2f) * fit else (boxW - dispW) / 2f
-                val offY = if (rotDeg == 0f) boxH / 2f - (visTop + visH / 2f) * fit else (boxH - dispH) / 2f
+                val radCenter = Math.toRadians(rotDeg.toDouble())
+                val cosCenter = cos(radCenter).toFloat()
+                val sinCenter = sin(radCenter).toFloat()
+                val visRelX = (visLeft + visW / 2f - frameW / 2f) * fit
+                val visRelY = (visTop + visH / 2f - frameH / 2f) * fit
+                val rotVisCx = visRelX * cosCenter - visRelY * sinCenter
+                val rotVisCy = visRelX * sinCenter + visRelY * cosCenter
+                val offX = boxW / 2f - dispW / 2f - rotVisCx
+                val offY = boxH / 2f - dispH / 2f - rotVisCy
                 val radiusDp = (widget.cornerRadiusDp.coerceIn(0f, 48f) * fit)
                 Box(
                     modifier = Modifier
@@ -1199,7 +1244,7 @@ private fun WidgetPreview(
                             hostView = hostView,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .requiredSize(baseW.dp, baseH.dp)
+                                .fixedTopStartSize(baseW.dp, baseH.dp)
                                 .graphicsLayer {
                                     transformOrigin = TransformOrigin(0f, 0f)
                                     scaleX = if (widget.flipX) -maskT.scaleX * fit else maskT.scaleX * fit
@@ -1246,7 +1291,7 @@ private fun WidgetPreview(
                         hostManager = hostManager,
                         hostView = hostView,
                         modifier = Modifier
-                            .requiredSize(baseW.dp, baseH.dp)
+                            .fixedTopStartSize(baseW.dp, baseH.dp)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(0f, 0f)
                                 scaleX = scale
