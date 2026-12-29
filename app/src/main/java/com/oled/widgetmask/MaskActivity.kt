@@ -444,15 +444,6 @@ private fun MaskScreen(
         writeWidget(widget, transform)
     }
 
-    fun undoWidget(widget: MaskWidget) {
-        val prev = MaskUndoStore.pop(context, widget.id) ?: return
-        clearCropState()
-        dragFrames.remove(widget.id)
-        activeDragIds.remove(widget.id)
-        val restored = prev.copy(id = widget.id, appWidgetId = widget.appWidgetId)
-        writeWidget(currentWidget(widget)) { restored }
-    }
-
     // Interactive window crop (normalized [x, y, w, h] on canvas frame + widget pan in dp).
     fun clearCropState() {
         cropToolActive = false
@@ -461,6 +452,15 @@ private fun MaskScreen(
         cropSnapshot = null
         cropStartWidget = null
         cropDragTarget = 0
+    }
+
+    fun undoWidget(widget: MaskWidget) {
+        val prev = MaskUndoStore.pop(context, widget.id) ?: return
+        clearCropState()
+        dragFrames.remove(widget.id)
+        activeDragIds.remove(widget.id)
+        val restored = prev.copy(id = widget.id, appWidgetId = widget.appWidgetId)
+        writeWidget(currentWidget(widget)) { restored }
     }
     fun startCropDraft(w: MaskWidget) {
         val cur = currentWidget(w)
