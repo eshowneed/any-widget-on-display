@@ -59,12 +59,20 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
@@ -817,24 +825,47 @@ fun SetupScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                         Row(
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { showMaskHelp = !showMaskHelp },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showMaskHelp = !showMaskHelp }
+                                .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(modifier = Modifier.size(20.dp).clip(RoundedCornerShape(10.dp)).background(OledPalette.Cyan.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                                Text("i", style = MaterialTheme.typography.labelSmall, color = OledPalette.Cyan)
+                            Box(modifier = Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(OledPalette.Cyan.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.HelpOutline, contentDescription = null, tint = OledPalette.Cyan, modifier = Modifier.size(16.dp))
                             }
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(10.dp))
                             Text("Mask controls guide", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text(if (showMaskHelp) "^" else "v", style = MaterialTheme.typography.labelSmall, color = OledPalette.TextDim)
+                            Icon(if (showMaskHelp) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = OledPalette.TextDim)
                         }
                         if (showMaskHelp) {
-                            Spacer(Modifier.height(10.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("• View Mode: Scroll to browse widgets; long-press any widget to enter edit mode.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
-                                Text("• Moving & Resizing: Drag inside the frame to move; drag any of the 4 corner handles to resize.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
-                                Text("• Cropping & Canvas: Use the editor panel tools to crop precisely and reposition the canvas.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
-                                Text("• Quick Actions: Use top-bar buttons for Undo, Reset, Help, Refresh, and Remove.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
-                                Text("• Exiting: Double-tap empty space or press back to lock and exit mask.", style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                            Spacer(Modifier.height(12.dp))
+                            val helpItems = listOf(
+                                Triple(Icons.Filled.OpenWith, "View / Move", "Scroll to browse. Long-press a widget to enter edit mode, then drag to move it. Drag the blue MOVE CANVAS bar to reposition the canvas."),
+                                Triple(Icons.Filled.ZoomIn, "Resize / Zoom", "Drag any blue corner handle to resize the canvas frame. Use Transform tab zoom to scale widget content inside the frame."),
+                                Triple(Icons.Filled.Crop, "Crop window", "Open Crop tab: cyan window hides outside area. Drag corners to resize, drag edge to move window, drag inside to slide widget. Apply/Cancel saves or reverts."),
+                                Triple(Icons.Filled.Undo, "Undo / Reset", "Undo restores the last edit (also after Done, until app closes). Reset returns all widget settings to defaults."),
+                                Triple(Icons.Filled.Palette, "Style & Text", "Use Look/Text tabs for background, tint, opacity, corners and caption. Use preset color dots for background, tint and caption color."),
+                                Triple(Icons.Filled.Check, "Exit / Lock", "Double-tap empty space or press Back to exit mask. Tap empty space to deselect and lock.")
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                helpItems.forEach { (icon, title, body) ->
+                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                        Box(
+                                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(OledPalette.Cyan.copy(alpha = 0.10f)).border(1.dp, OledPalette.Border, RoundedCornerShape(8.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(icon, contentDescription = null, tint = OledPalette.Cyan, modifier = Modifier.size(15.dp))
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(title, style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(body, style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -889,8 +920,12 @@ private fun WidgetRow(
         ) {
             val cardInfo = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
             val (cardBw, cardBh) = hostManager.nativeSize(cardInfo)
-            val (cardFw, cardFh) = widget.displayFrameSize()
-            val cardVisCrop = visibleWidgetCrop(widget, cardFw, cardFh, cardBw.toFloat(), cardBh.toFloat())
+            val cardVisCrop = run {
+                val (cardFw, cardFh) = widget.displayFrameSize()
+                val w = computeCropWindowNorm(widget, cardFw, cardFh, cardBw.toFloat(), cardBh.toFloat())
+                val isFull = w[0] < 0.005f && w[1] < 0.005f && w[2] > 0.995f && w[3] > 0.995f
+                if (isFull) null else w
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Box(
                     modifier = Modifier
@@ -906,7 +941,7 @@ private fun WidgetRow(
                         hostManager = hostManager,
                         modifier = Modifier.fillMaxSize(),
                         showAsMask = !showOriginal,
-                        showCropOutline = showOriginal && cardVisCrop != null
+                        showCropOutline = false
                     )
                     Box(
                         modifier = Modifier
@@ -918,7 +953,7 @@ private fun WidgetRow(
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = if (showOriginal) "ORIGINAL" else "MASK VIEW",
+                            text = if (showOriginal) "WIDGET" else "MASK VIEW",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (showOriginal) OledPalette.TextDim else OledPalette.Cyan,
                             fontWeight = FontWeight.SemiBold
@@ -954,8 +989,7 @@ private fun WidgetRow(
                 Text(
                     text = (when {
                         cardVisCrop == null -> "Full widget"
-                        cardVisCrop[2] <= 0f || cardVisCrop[3] <= 0f -> "Crop hidden (off-window)"
-                        else -> "Crop visible ${(cardVisCrop[2] * 100).roundToInt()}% x ${(cardVisCrop[3] * 100).roundToInt()}%"
+                        else -> "Crop ${(cardVisCrop[2] * 100).roundToInt()}% x ${(cardVisCrop[3] * 100).roundToInt()}%"
                     }) + " | ${backgroundModeLabel(widget.backgroundMode)}" +
                         " | ${if (widget.scaleContent) "scaled" else "frame-only"}",
                     style = MaterialTheme.typography.labelSmall,

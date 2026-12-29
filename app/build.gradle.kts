@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 50
-        versionName = "1.36-window-crop"
+        versionCode = 51
+        versionName = "1.37-crop-editor-fixes"
 
         vectorDrawables {
             useSupportLibrary = true

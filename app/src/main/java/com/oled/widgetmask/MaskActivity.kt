@@ -1,4 +1,4 @@
-﻿package com.oled.widgetmask
+package com.oled.widgetmask
 
 import android.app.KeyguardManager
 import android.content.Context
@@ -80,6 +80,7 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,6 +93,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -376,7 +378,7 @@ private fun MaskScreen(
         toClear.forEach { dragFrames.remove(it) }
     }
 
-    val undoStacks = remember { mutableStateMapOf<Long, MutableList<MaskWidget>>() }
+    val undoStacks = MaskUndoStore.stacks
 
     fun pushUndo(widget: MaskWidget) {
         val stack = undoStacks.getOrPut(widget.id) { mutableListOf() }
@@ -410,7 +412,9 @@ private fun MaskScreen(
         cropSnapshot = null
     }
     fun startCropDraft(w: MaskWidget) {
-        val (fw, fh) = w.displayFrameSize()
+        val df = dragFrames[w.id]
+        val fw = df?.getOrNull(2) ?: w.displayFrameSize().first
+        val fh = df?.getOrNull(3) ?: w.displayFrameSize().second
         val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(w.appWidgetId))
         val win = computeCropWindowNorm(w, fw, fh, bw.toFloat(), bh.toFloat())
         val px = w.contentOffsetXDp
@@ -438,7 +442,9 @@ private fun MaskScreen(
         val d = cropDraft
         val p = cropPanDraft
         if (d != null) {
-            val (fw, fh) = w.displayFrameSize()
+            val df = dragFrames[w.id]
+            val fw = df?.getOrNull(2) ?: w.displayFrameSize().first
+            val fh = df?.getOrNull(3) ?: w.displayFrameSize().second
             val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(w.appWidgetId))
             val win = computeCropWindowNorm(w, fw, fh, bw.toFloat(), bh.toFloat(), d)
             val px = (p?.getOrNull(0) ?: w.contentOffsetXDp).coerceIn(-2000f, 2000f)
@@ -790,6 +796,14 @@ private fun MaskScreen(
         }
         if (showToolHelp) MaskToolLegend(onDismiss = { showToolHelp = false })
     }
+}
+
+/**
+ * In-memory undo history that survives recomposition/navigation within the app process
+ * (e.g. Done -> reopen card) but is cleared when the app process dies.
+ */
+private object MaskUndoStore {
+    val stacks = mutableStateMapOf<Long, MutableList<MaskWidget>>()
 }
 
 private data class MaskWidgetActions(
@@ -1350,7 +1364,7 @@ private fun CropWindowOverlay(
                             val d = cxp * cxp + cyp * cyp
                             if (d < bestD) { bestD = d; best = i }
                         }
-                        if (bestD <= 35f * 35f) return 2 + best
+                        if (bestD <= 44f * 44f) return 2 + best
                         val wl0 = curWin[0]; val wt0 = curWin[1]
                         val wr0 = wl0 + curWin[2]; val wb0 = wt0 + curWin[3]
                         val inOuter = u >= wl0 - band && u <= wr0 + band && v >= wt0 - band && v <= wb0 + band
@@ -2031,6 +2045,7 @@ private fun MaskEditorPanel(
         }
     }
 
+    var colorPickerTarget by remember(widget.id) { mutableStateOf<String?>(null) }
     val panelBg = Color(0xEC0B111A)
     val headerBg = Color(0xFF142030)
     val accent = Color(0xFF4A90E2)
@@ -2206,6 +2221,95 @@ private fun MaskEditorPanel(
                 modifier = Modifier.width(42.dp)
             )
         }
+    }
+
+    if (colorPickerTarget != null) {
+        val target = colorPickerTarget!!
+        val initial = when (target) {
+            "bg" -> widget.backgroundColorArgb ?: 0xFF000000.toInt()
+            "tint" -> widget.textColorArgb ?: 0xFFFFFFFF.toInt()
+            else -> widget.overlayTextColorArgb
+        }
+        var cr by remember(target, initial) { mutableIntStateOf((initial shr 16) and 0xFF) }
+        var cg by remember(target, initial) { mutableIntStateOf((initial shr 8) and 0xFF) }
+        var cb by remember(target, initial) { mutableIntStateOf(initial and 0xFF) }
+        var ca by remember(target, initial) { mutableIntStateOf((initial ushr 24) and 0xFF) }
+        val previewArgb = (ca shl 24) or (cr shl 16) or (cg shl 8) or cb
+        AlertDialog(
+            onDismissRequest = { colorPickerTarget = null },
+            containerColor = Color(0xFF111925),
+            title = { Text("Pick color", color = Color.White, style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
+                                .background(Color(previewArgb))
+                                .border(1.dp, Color(0xFF6B7F94), RoundedCornerShape(8.dp))
+                        )
+                        Text(
+                            String.format("#%08X", previewArgb),
+                            color = activeGreen,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    val labels = listOf("R", "G", "B", "A")
+                    val vals = listOf(cr, cg, cb, ca)
+                    labels.forEachIndexed { idx, lbl ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(lbl, color = labelText, modifier = Modifier.width(18.dp), fontSize = 12.sp)
+                            Slider(
+                                value = vals[idx].toFloat(),
+                                onValueChange = { v ->
+                                    val iv = v.roundToInt().coerceIn(0, 255)
+                                    when (idx) { 0 -> cr = iv; 1 -> cg = iv; 2 -> cb = iv; else -> ca = iv }
+                                },
+                                valueRange = 0f..255f,
+                                modifier = Modifier.weight(1f).height(28.dp)
+                            )
+                            Text(vals[idx].toString(), color = Color.White, modifier = Modifier.width(34.dp), fontSize = 11.sp)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF00E5FF.toInt(),
+                            0xFF7CFFB2.toInt(), 0xFFFFC107.toInt(), 0xFFFF5252.toInt()
+                        ).forEach { preset ->
+                            Box(
+                                modifier = Modifier.size(28.dp).clip(CircleShape)
+                                    .background(Color(preset))
+                                    .border(1.dp, Color(0xFF8FA3BA), CircleShape)
+                                    .clickable {
+                                        cr = (preset shr 16) and 0xFF
+                                        cg = (preset shr 8) and 0xFF
+                                        cb = preset and 0xFF
+                                        ca = 255
+                                    }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    actions.onBeginEdit()
+                    when (target) {
+                        "bg" -> actions.onUpdate { it.copy(backgroundColorArgb = previewArgb) }
+                        "tint" -> actions.onUpdate { it.copy(textColorArgb = previewArgb, forceWhiteText = previewArgb == 0xFFFFFFFF.toInt()) }
+                        else -> actions.onUpdate { it.copy(overlayTextColorArgb = previewArgb) }
+                    }
+                    colorPickerTarget = null
+                }) { Text("Apply", color = activeGreen) }
+            },
+            dismissButton = {
+                TextButton(onClick = { colorPickerTarget = null }) { Text("Cancel", color = subtleText) }
+            }
+        )
     }
 
     Card(
@@ -2454,6 +2558,25 @@ private fun MaskEditorPanel(
                             ActionChip("↑", icon = Icons.Filled.KeyboardArrowUp) { actions.onMove(widget.offsetXDp, widget.offsetYDp - 10f) }
                             ActionChip("↓", icon = Icons.Filled.KeyboardArrowDown) { actions.onMove(widget.offsetXDp, widget.offsetYDp + 10f) }
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text("In frame:", color = labelText, fontSize = 10.sp)
+                            ActionChip("", icon = Icons.Filled.KeyboardArrowUp, rotateIconDeg = 90f) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(contentOffsetXDp = (it.contentOffsetXDp - 10f).coerceIn(-2000f, 2000f)) }
+                            }
+                            ActionChip("", icon = Icons.Filled.KeyboardArrowUp, rotateIconDeg = -90f) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(contentOffsetXDp = (it.contentOffsetXDp + 10f).coerceIn(-2000f, 2000f)) }
+                            }
+                            ActionChip("", icon = Icons.Filled.KeyboardArrowUp) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(contentOffsetYDp = (it.contentOffsetYDp - 10f).coerceIn(-2000f, 2000f)) }
+                            }
+                            ActionChip("", icon = Icons.Filled.KeyboardArrowDown) {
+                                actions.onBeginEdit()
+                                actions.onUpdate { it.copy(contentOffsetYDp = (it.contentOffsetYDp + 10f).coerceIn(-2000f, 2000f)) }
+                            }
+                        }
                     }
 
                     // LOOK TAB (Opacity, Corners, Background, Tint)
@@ -2482,6 +2605,7 @@ private fun MaskEditorPanel(
                             ColorDot(0xFFFFFFFF.toInt(), selected = widget.backgroundColorArgb == 0xFFFFFFFF.toInt(), label = "White") {
                                 actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0xFFFFFFFF.toInt()) }
                             }
+                            ActionChip("", icon = Icons.Filled.Palette) { colorPickerTarget = "bg" }
                         }
                         Text("Text / icon tint", color = subtleText, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2504,6 +2628,7 @@ private fun MaskEditorPanel(
                             ColorDot(0xFFFF5252.toInt(), selected = widget.textColorArgb == 0xFFFF5252.toInt(), label = "Red") {
                                 actions.onBeginEdit(); actions.onUpdate { it.copy(textColorArgb = 0xFFFF5252.toInt(), forceWhiteText = false) }
                             }
+                            ActionChip("", icon = Icons.Filled.Palette) { colorPickerTarget = "tint" }
                         }
                     }
 
@@ -2575,6 +2700,7 @@ private fun MaskEditorPanel(
                             ColorDot(0xFFFF5252.toInt(), selected = widget.overlayTextColorArgb == 0xFFFF5252.toInt(), label = "Red") {
                                 actions.onUpdate { it.copy(overlayTextColorArgb = 0xFFFF5252.toInt()) }
                             }
+                            ActionChip("", icon = Icons.Filled.Palette) { colorPickerTarget = "overlay" }
                         }
                     }
                 }
