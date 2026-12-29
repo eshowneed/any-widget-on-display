@@ -324,6 +324,11 @@ object MaskPrefsRepo {
         }.getOrDefault(emptyList())
     }
 
+    /** Public JSON helpers for persisted per-widget undo history (same schema as widgets_json). */
+    fun encodeWidgetList(widgets: List<MaskWidget>): String = encodeWidgets(widgets)
+
+    fun decodeWidgetList(raw: String?): List<MaskWidget> = parseWidgets(raw)
+
     private fun encodeWidgets(widgets: List<MaskWidget>): String {
         val arr = JSONArray()
         widgets.forEach { w ->

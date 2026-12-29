@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
@@ -340,15 +341,24 @@ private fun MaskScreen(
     var cropPanDraft by remember { mutableStateOf<FloatArray?>(null) }
     var cropSnapshot by remember { mutableStateOf<FloatArray?>(null) }
     var cropStartZoom by remember { mutableStateOf(1f) }
-    var cropMoveCanvas by remember { mutableStateOf(false) }
+    var cropStartWidget by remember { mutableStateOf<MaskWidget?>(null) }
+    // 0 = Window (inside drag moves crop window), 1 = Widget (inside pans widget), 2 = Canvas.
+    var cropDragTarget by remember { mutableIntStateOf(0) }
+    // Hoisted to root so the color picker Dialog floats over the whole screen.
+    var colorPickerTarget by remember { mutableStateOf<String?>(null) }
+    var colorPickerOriginal by remember { mutableStateOf<Pair<Int, MaskWidget>?>(null) }
 
     LaunchedEffect(editMode) { if (!editMode) showToolHelp = false }
     LaunchedEffect(selectedId, editMode) {
+        colorPickerTarget = null
+        colorPickerOriginal = null
         if (!editMode || selectedId == null) {
             cropToolActive = false
             cropDraft = null
             cropPanDraft = null
             cropSnapshot = null
+            cropStartWidget = null
+            cropDragTarget = 0
         }
     }
     val refreshNonces = remember { androidx.compose.runtime.mutableStateMapOf<Long, Int>() }
@@ -380,12 +390,47 @@ private fun MaskScreen(
         toClear.forEach { dragFrames.remove(it) }
     }
 
+    MaskUndoStore.ensureLoaded(context)
     val undoStacks = MaskUndoStore.stacks
 
-    fun pushUndo(widget: MaskWidget) {
-        val stack = undoStacks.getOrPut(widget.id) { mutableStateListOf() }
-        stack.add(widget)
-        while (stack.size > 40) stack.removeAt(0)
+    // Optimistic synchronous mirror of widget state: updates immediately on every edit so
+    // sliders/pans/color previews never lag DataStore and Undo always snapshots exact pre-edit state.
+    val knownWidgets = remember { mutableStateMapOf<Long, MaskWidget>() }
+    val lastLocalWrites = remember { HashMap<Long, Pair<Long, MaskWidget>>() }
+    LaunchedEffect(widgets) {
+        val now = System.currentTimeMillis()
+        widgets.forEach { w ->
+            val entry = lastLocalWrites[w.id]
+            when {
+                entry == null -> knownWidgets[w.id] = w
+                entry.second == w -> {
+                    lastLocalWrites.remove(w.id)
+                    knownWidgets[w.id] = w
+                }
+                now - entry.first > 3000L -> {
+                    lastLocalWrites.remove(w.id)
+                    knownWidgets[w.id] = w
+                }
+                else -> Unit // Older DataStore emission than our last local write: keep optimistic state.
+            }
+        }
+        val validIds = widgets.map { it.id }.toSet()
+        knownWidgets.keys.filter { it !in validIds }.forEach { knownWidgets.remove(it) }
+        lastLocalWrites.keys.filter { it !in validIds }.forEach { lastLocalWrites.remove(it) }
+    }
+    fun currentWidget(fallback: MaskWidget): MaskWidget = knownWidgets[fallback.id] ?: fallback
+
+    fun writeWidget(widget: MaskWidget, transform: (MaskWidget) -> MaskWidget) {
+        val next = transform(currentWidget(widget))
+        knownWidgets[widget.id] = next
+        lastLocalWrites[widget.id] = System.currentTimeMillis() to next
+        scope.launch {
+            MaskPrefsRepo.updateWidget(context, widget.id, transform)
+        }
+    }
+
+    fun pushUndoSnapshot(snapshot: MaskWidget) {
+        MaskUndoStore.push(context, snapshot)
     }
 
     fun applyWidgetEdit(
@@ -394,16 +439,18 @@ private fun MaskScreen(
         recordUndo: Boolean = true,
         transform: (MaskWidget) -> MaskWidget
     ) {
-        if (recordUndo) pushUndo(widget)
+        if (recordUndo) pushUndoSnapshot(currentWidget(widget))
         if (clearFrame) dragFrames.remove(widget.id)
-        scope.launch { MaskPrefsRepo.updateWidget(context, widget.id, transform) }
+        writeWidget(widget, transform)
     }
 
     fun undoWidget(widget: MaskWidget) {
-        val stack = undoStacks[widget.id] ?: return
-        val prev = if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else return
+        val prev = MaskUndoStore.pop(context, widget.id) ?: return
+        clearCropState()
         dragFrames.remove(widget.id)
-        scope.launch { MaskPrefsRepo.updateWidget(context, widget.id) { prev.copy(id = widget.id, appWidgetId = widget.appWidgetId) } }
+        activeDragIds.remove(widget.id)
+        val restored = prev.copy(id = widget.id, appWidgetId = widget.appWidgetId)
+        writeWidget(currentWidget(widget)) { restored }
     }
 
     // Interactive window crop (normalized [x, y, w, h] on canvas frame + widget pan in dp).
@@ -412,28 +459,34 @@ private fun MaskScreen(
         cropDraft = null
         cropPanDraft = null
         cropSnapshot = null
+        cropStartWidget = null
+        cropDragTarget = 0
     }
     fun startCropDraft(w: MaskWidget) {
+        val cur = currentWidget(w)
         val df = dragFrames[w.id]
-        val fw = df?.getOrNull(2) ?: w.displayFrameSize().first
-        val fh = df?.getOrNull(3) ?: w.displayFrameSize().second
-        val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(w.appWidgetId))
-        val win = computeCropWindowNorm(w, fw, fh, bw.toFloat(), bh.toFloat())
-        val px = w.contentOffsetXDp
-        val py = w.contentOffsetYDp
+        val fw = df?.getOrNull(2) ?: cur.displayFrameSize().first
+        val fh = df?.getOrNull(3) ?: cur.displayFrameSize().second
+        val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(cur.appWidgetId))
+        val win = computeCropWindowNorm(cur, fw, fh, bw.toFloat(), bh.toFloat())
+        val px = cur.contentOffsetXDp
+        val py = cur.contentOffsetYDp
+        cropStartWidget = cur.copy()
         cropDraft = win.copyOf()
         cropPanDraft = floatArrayOf(px, py)
         cropSnapshot = floatArrayOf(win[0], win[1], win[2], win[3], px, py)
-        cropStartZoom = w.maskZoom
-        cropMoveCanvas = false
+        cropStartZoom = cur.maskZoom
+        cropDragTarget = 0
         cropToolActive = true
     }
-    fun isCropDraftEdited(d: FloatArray?, p: FloatArray?): Boolean {
+    fun isCropDraftEdited(d: FloatArray?, p: FloatArray?, currentZoom: Float? = null): Boolean {
         val s = cropSnapshot ?: return false
         if (d == null || d.size < 4) return false
         val px = p?.getOrNull(0) ?: 0f
         val py = p?.getOrNull(1) ?: 0f
-        return abs(d[0] - s[0]) > 0.0005f ||
+        val zoomDirty = currentZoom != null && abs(currentZoom - cropStartZoom) > 0.001f
+        return zoomDirty ||
+            abs(d[0] - s[0]) > 0.0005f ||
             abs(d[1] - s[1]) > 0.0005f ||
             abs(d[2] - s[2]) > 0.0005f ||
             abs(d[3] - s[3]) > 0.0005f ||
@@ -441,37 +494,67 @@ private fun MaskScreen(
             abs(py - s[5]) > 0.5f
     }
     fun commitCropDraft(w: MaskWidget) {
+        val cur = currentWidget(w)
         val d = cropDraft
         val p = cropPanDraft
         if (d != null) {
             val df = dragFrames[w.id]
-            val fw = df?.getOrNull(2) ?: w.displayFrameSize().first
-            val fh = df?.getOrNull(3) ?: w.displayFrameSize().second
-            val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(w.appWidgetId))
-            val win = computeCropWindowNorm(w, fw, fh, bw.toFloat(), bh.toFloat(), d)
-            val px = (p?.getOrNull(0) ?: w.contentOffsetXDp).coerceIn(-2000f, 2000f)
-            val py = (p?.getOrNull(1) ?: w.contentOffsetYDp).coerceIn(-2000f, 2000f)
-            applyWidgetEdit(w) {
-                it.copy(
-                    cropModel = 2,
-                    cropWinX = win[0],
-                    cropWinY = win[1],
-                    cropWinW = win[2],
-                    cropWinH = win[3],
-                    cropX = 0f,
-                    cropY = 0f,
-                    cropWidth = 1f,
-                    cropHeight = 1f,
-                    contentOffsetXDp = px,
-                    contentOffsetYDp = py
-                )
+            val fw = df?.getOrNull(2) ?: cur.displayFrameSize().first
+            val fh = df?.getOrNull(3) ?: cur.displayFrameSize().second
+            val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(cur.appWidgetId))
+            val win = computeCropWindowNorm(cur, fw, fh, bw.toFloat(), bh.toFloat(), d)
+            val px = (p?.getOrNull(0) ?: cur.contentOffsetXDp).coerceIn(-2000f, 2000f)
+            val py = (p?.getOrNull(1) ?: cur.contentOffsetYDp).coerceIn(-2000f, 2000f)
+            val snap = cropStartWidget ?: cur
+            val s0 = cropSnapshot
+            val edited = (s0 != null && (
+                abs(d[0] - s0[0]) > 0.0005f || abs(d[1] - s0[1]) > 0.0005f ||
+                    abs(d[2] - s0[2]) > 0.0005f || abs(d[3] - s0[3]) > 0.0005f ||
+                    abs(px - s0[4]) > 0.5f || abs(py - s0[5]) > 0.5f
+                )) ||
+                abs(cur.maskZoom - cropStartZoom) > 0.001f ||
+                abs(cur.offsetXDp - snap.offsetXDp) > 0.5f || abs(cur.offsetYDp - snap.offsetYDp) > 0.5f
+            if (edited) {
+                // One single undo entry restores the entire pre-crop session (window, pan, zoom, canvas pos).
+                pushUndoSnapshot(snap)
+                writeWidget(cur) {
+                    it.copy(
+                        cropModel = 2,
+                        cropWinX = win[0],
+                        cropWinY = win[1],
+                        cropWinW = win[2],
+                        cropWinH = win[3],
+                        cropX = 0f,
+                        cropY = 0f,
+                        cropWidth = 1f,
+                        cropHeight = 1f,
+                        contentOffsetXDp = px,
+                        contentOffsetYDp = py
+                    )
+                }
             }
         }
         clearCropState()
     }
     fun discardCropDraft(w: MaskWidget?, revertZoom: Boolean = false) {
-        if (revertZoom && w != null && abs(w.maskZoom - cropStartZoom) > 0.001f) {
-            applyWidgetEdit(w, clearFrame = true, recordUndo = false) { it.copy(maskZoom = cropStartZoom) }
+        val snap = cropStartWidget
+        if (w != null && snap != null) {
+            val cur = currentWidget(w)
+            val zoomBack = if (revertZoom) snap.maskZoom else cur.maskZoom
+            if (abs(cur.maskZoom - zoomBack) > 0.0005f ||
+                abs(cur.offsetXDp - snap.offsetXDp) > 0.5f ||
+                abs(cur.offsetYDp - snap.offsetYDp) > 0.5f
+            ) {
+                writeWidget(cur) {
+                    it.copy(maskZoom = zoomBack, offsetXDp = snap.offsetXDp, offsetYDp = snap.offsetYDp)
+                }
+            }
+            dragFrames.remove(w.id)
+        } else if (revertZoom && w != null) {
+            val cur = currentWidget(w)
+            if (abs(cur.maskZoom - cropStartZoom) > 0.001f) {
+                writeWidget(cur) { it.copy(maskZoom = cropStartZoom) }
+            }
         }
         clearCropState()
     }
@@ -486,8 +569,6 @@ private fun MaskScreen(
 
     fun actionsFor(widget: MaskWidget): MaskWidgetActions = MaskWidgetActions(
         onMove = { nx, ny ->
-            // Commit absolute target position, not a delta: a stale dragFrame or in-flight
-            // prefs write could otherwise double-apply the move and snap the frame back.
             if (!nx.isFinite() || !ny.isFinite()) return@MaskWidgetActions
             val px = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
             val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
@@ -495,18 +576,20 @@ private fun MaskScreen(
             val fw = curFrame?.get(2) ?: widget.displayFrameSize().first
             val fh = curFrame?.get(3) ?: widget.displayFrameSize().second
             dragFrames[widget.id] = floatArrayOf(px, py, fw, fh)
-            pushUndo(widget)
-            scope.launch {
-                MaskPrefsRepo.updateWidget(context, widget.id) {
-                    it.copy(offsetXDp = px, offsetYDp = py)
-                }
-                // Do NOT clear on a timer: if prefs emission is slow, clearing causes a snap-back.
-                // LaunchedEffect(widgets, dragFrames.size, activeDragIds.size) clears when persisted values match.
-            }
+            pushUndoSnapshot(currentWidget(widget))
+            writeWidget(widget) { it.copy(offsetXDp = px, offsetYDp = py) }
+        },
+        onMoveNoUndo = { nx, ny ->
+            if (!nx.isFinite() || !ny.isFinite()) return@MaskWidgetActions
+            val px = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+            val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+            val curFrame = dragFrames[widget.id]
+            val fw = curFrame?.get(2) ?: widget.displayFrameSize().first
+            val fh = curFrame?.get(3) ?: widget.displayFrameSize().second
+            dragFrames[widget.id] = floatArrayOf(px, py, fw, fh)
+            writeWidget(widget) { it.copy(offsetXDp = px, offsetYDp = py) }
         },
         onResize = { nx, ny, nw, nh, _ ->
-            // Canvas frame size is controlled ONLY by widthDp/heightDp (maskZoom scales the
-            // widget inside the canvas, never the frame).
             if (!nx.isFinite() || !ny.isFinite() || !nw.isFinite() || !nh.isFinite()) {
                 return@MaskWidgetActions
             }
@@ -516,12 +599,20 @@ private fun MaskScreen(
             val sw = nw.coerceIn(bounds[0], bounds[1]).roundToInt().coerceIn(80, 1200)
             val sh = nh.coerceIn(bounds[2], bounds[3]).roundToInt().coerceIn(60, 1200)
             dragFrames[widget.id] = floatArrayOf(px, py, sw.toFloat(), sh.toFloat())
-            pushUndo(widget)
-            scope.launch {
-                MaskPrefsRepo.updateWidget(context, widget.id) {
-                    it.copy(widthDp = sw, heightDp = sh, offsetXDp = px, offsetYDp = py)
-                }
+            pushUndoSnapshot(currentWidget(widget))
+            writeWidget(widget) { it.copy(widthDp = sw, heightDp = sh, offsetXDp = px, offsetYDp = py) }
+        },
+        onResizeNoUndo = { nx, ny, nw, nh ->
+            if (!nx.isFinite() || !ny.isFinite() || !nw.isFinite() || !nh.isFinite()) {
+                return@MaskWidgetActions
             }
+            val bounds = displayFrameBounds()
+            val px = nx.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+            val py = ny.coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+            val sw = nw.coerceIn(bounds[0], bounds[1]).roundToInt().coerceIn(80, 1200)
+            val sh = nh.coerceIn(bounds[2], bounds[3]).roundToInt().coerceIn(60, 1200)
+            dragFrames[widget.id] = floatArrayOf(px, py, sw.toFloat(), sh.toFloat())
+            writeWidget(widget) { it.copy(widthDp = sw, heightDp = sh, offsetXDp = px, offsetYDp = py) }
         },
         onRemove = { pendingRemoveId = widget.id },
         onRefresh = {
@@ -531,14 +622,19 @@ private fun MaskScreen(
         },
         onToggleScaleContent = { applyWidgetEdit(widget, clearFrame = true) { it.copy(scaleContent = !it.scaleContent) } },
         onSetZoom = { z -> applyWidgetEdit(widget, clearFrame = true, recordUndo = false) { it.copy(maskZoom = z.coerceIn(0.5f, 3f)) } },
-        onZoomChange = { factor -> applyWidgetEdit(widget, clearFrame = true) { it.copy(maskZoom = (it.maskZoom * factor).coerceIn(0.5f, 3f)) } },
-        onZoomReset = { applyWidgetEdit(widget, clearFrame = true) { it.copy(maskZoom = 1f) } },
+        onZoomChange = { factor ->
+            applyWidgetEdit(widget, clearFrame = true, recordUndo = !cropToolActive) { w ->
+                w.copy(maskZoom = (w.maskZoom * factor).coerceIn(0.5f, 3f))
+            }
+        },
+        onZoomReset = { applyWidgetEdit(widget, clearFrame = true, recordUndo = !cropToolActive) { it.copy(maskZoom = 1f) } },
         onResetScaleMode = { applyWidgetEdit(widget, clearFrame = true) { it.copy(scaleContent = true) } },
         onToggleHelp = { showToolHelp = !showToolHelp },
-        onBeginEdit = { pushUndo(widget) },
+        onBeginEdit = { pushUndoSnapshot(currentWidget(widget)) },
+        onPushUndoSnapshot = { snap -> pushUndoSnapshot(snap) },
         onUpdate = { transform -> applyWidgetEdit(widget, clearFrame = false, recordUndo = false, transform = transform) },
         onMoveText = { tx, ty ->
-            applyWidgetEdit(widget, clearFrame = false, recordUndo = false) {
+            writeWidget(widget) {
                 it.copy(overlayTextOffsetX = tx.coerceIn(-0.5f, 0.5f), overlayTextOffsetY = ty.coerceIn(-0.5f, 0.5f))
             }
         },
@@ -663,7 +759,8 @@ private fun MaskScreen(
             .background(Color.Black)
     ) {
         val viewportHeightDp = maxHeight
-        val contentBottomDp = visibleWidgets.maxOfOrNull { w ->
+        val liveVisibleWidgets = visibleWidgets.map { knownWidgets[it.id] ?: it }
+        val contentBottomDp = liveVisibleWidgets.maxOfOrNull { w ->
             val (_, fh) = w.displayFrameSize()
             w.offsetYDp + fh + 260f
         } ?: 0f
@@ -690,11 +787,11 @@ private fun MaskScreen(
                             detectTapGestures(
                                 onTap = if (editMode) {
                                     {
-                                        val sw = visibleWidgets.firstOrNull { it.id == selectedId }
-                                        if (cropToolActive && sw != null && isCropDraftEdited(cropDraft, cropPanDraft)) {
+                                        val sw = liveVisibleWidgets.firstOrNull { it.id == selectedId }
+                                        if (cropToolActive && sw != null && isCropDraftEdited(cropDraft, cropPanDraft, sw.maskZoom)) {
                                             commitCropDraft(sw)
                                         } else {
-                                            discardCropDraft(sw)
+                                            discardCropDraft(sw, revertZoom = true)
                                         }
                                         selectedId = null
                                         editMode = false
@@ -708,7 +805,7 @@ private fun MaskScreen(
                         }
                 )
 
-                visibleWidgets.forEach { widget ->
+                liveVisibleWidgets.forEach { widget ->
                     key(widget.id, widget.appWidgetId) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             MaskWidgetItem(
@@ -752,7 +849,7 @@ private fun MaskScreen(
 
         // Handles and tool icons live outside the clipped scroll container so the
         // widget itself may bleed past screen edges while controls stay reachable.
-        val selectedWidget = visibleWidgets.firstOrNull { it.id == selectedId }
+        val selectedWidget = liveVisibleWidgets.firstOrNull { it.id == selectedId }
         if (editMode && selectedWidget != null) {
             val selectedInfo = remember(selectedWidget.appWidgetId) { hostManager.getInfo(selectedWidget.appWidgetId) }
             val (contentW, contentH) = hostManager.nativeSize(selectedInfo)
@@ -778,39 +875,174 @@ private fun MaskScreen(
                     contentSize = contentW.toFloat() to contentH.toFloat(),
                     cropActive = cropToolActive,
                     cropDraft = cropDraft,
-                    cropDirty = isCropDraftEdited(cropDraft, cropPanDraft),
+                    cropDirty = isCropDraftEdited(cropDraft, cropPanDraft, selectedWidget.maskZoom),
                     cropPanDraft = cropPanDraft,
                     onCropPanChange = { px, py -> cropPanDraft = floatArrayOf(px, py) },
-                    cropMoveCanvas = cropMoveCanvas,
-                    onCropMoveCanvasChange = { cropMoveCanvas = it },
+                    cropDragTarget = cropDragTarget,
+                    onCropDragTargetChange = { cropDragTarget = it },
+                    onOpenColorPicker = { target ->
+                        val cur = currentWidget(selectedWidget)
+                        val initC = when (target) {
+                            "bg" -> cur.backgroundColorArgb ?: 0xFF000000.toInt()
+                            "tint" -> cur.textColorArgb ?: 0xFFFFFFFF.toInt()
+                            else -> cur.overlayTextColorArgb
+                        }
+                        colorPickerOriginal = Pair(initC, cur)
+                        colorPickerTarget = target
+                    },
                     onStartCrop = { startCropDraft(selectedWidget) },
                     onCropDraftChange = { cropDraft = it },
                     onApplyCrop = { commitCropDraft(selectedWidget) },
                     onDiscardCrop = { discardCropDraft(selectedWidget, revertZoom = true) },
                     onClose = {
-                        if (cropToolActive && isCropDraftEdited(cropDraft, cropPanDraft)) commitCropDraft(selectedWidget)
-                        else discardCropDraft(selectedWidget, revertZoom = false)
+                        if (cropToolActive && isCropDraftEdited(cropDraft, cropPanDraft, selectedWidget.maskZoom)) commitCropDraft(selectedWidget)
+                        else discardCropDraft(selectedWidget, revertZoom = true)
                         selectedId = null
                         editMode = false
                     }
                 )
             }
         }
-        if (showToolHelp) MaskToolLegend(onDismiss = { showToolHelp = false })
+        if (showToolHelp) MaskHelpOverlay(onDismiss = { showToolHelp = false })
+
+        val activeColorTarget = colorPickerTarget
+        if (activeColorTarget != null) {
+            val origPair = colorPickerOriginal
+            val origColor = origPair?.first ?: when (activeColorTarget) {
+                "bg" -> selectedWidget?.backgroundColorArgb ?: 0xFF000000.toInt()
+                "tint" -> selectedWidget?.textColorArgb ?: 0xFFFFFFFF.toInt()
+                else -> selectedWidget?.overlayTextColorArgb ?: 0xFFFFFFFF.toInt()
+            }
+            val pickerTitle = when (activeColorTarget) {
+                "bg" -> "Background color picker"
+                "tint" -> "Widget text & icon color"
+                else -> "Input text color picker"
+            }
+            ColorPickerDialog(
+                title = pickerTitle,
+                initialArgb = origColor,
+                onPreview = { c ->
+                    val base = origPair?.second ?: selectedWidget
+                    if (base != null) {
+                        val targetW = liveVisibleWidgets.firstOrNull { it.id == base.id } ?: base
+                        actionsFor(targetW).onUpdate { cur ->
+                            when (activeColorTarget) {
+                                "bg" -> cur.copy(backgroundColorArgb = c, backgroundMode = if (c == 0) 1 else 2)
+                                "tint" -> cur.copy(textColorArgb = c, forceWhiteText = (c == 0xFFFFFFFF.toInt()))
+                                else -> cur.copy(overlayTextColorArgb = c)
+                            }
+                        }
+                    }
+                },
+                onApply = { c ->
+                    val base = origPair?.second ?: selectedWidget
+                    if (base != null) {
+                        val targetW = liveVisibleWidgets.firstOrNull { it.id == base.id } ?: base
+                        val changed = when (activeColorTarget) {
+                            "bg" -> c != (base.backgroundColorArgb ?: 0xFF000000.toInt()) || base.backgroundColorArgb == null
+                            "tint" -> c != (base.textColorArgb ?: if (base.forceWhiteText) 0xFFFFFFFF.toInt() else 0xFFFFFFFF.toInt())
+                            else -> c != base.overlayTextColorArgb
+                        }
+                        if (changed) {
+                            // Single undo entry restoring exact pre-picker state; onUpdate itself never pushes undo.
+                            actionsFor(targetW).onPushUndoSnapshot(base)
+                            actionsFor(targetW).onUpdate { cur ->
+                                when (activeColorTarget) {
+                                    "bg" -> cur.copy(backgroundColorArgb = c, backgroundMode = if (c == 0) 1 else 2)
+                                    "tint" -> cur.copy(textColorArgb = c, forceWhiteText = (c == 0xFFFFFFFF.toInt()))
+                                    else -> cur.copy(overlayTextColorArgb = c)
+                                }
+                            }
+                        }
+                    }
+                    colorPickerTarget = null
+                    colorPickerOriginal = null
+                },
+                onCancel = {
+                    val base = origPair?.second
+                    if (base != null) {
+                        val targetW = liveVisibleWidgets.firstOrNull { it.id == base.id } ?: base
+                        actionsFor(targetW).onUpdate { cur ->
+                            when (activeColorTarget) {
+                                "bg" -> cur.copy(backgroundColorArgb = base.backgroundColorArgb, backgroundMode = base.backgroundMode)
+                                "tint" -> cur.copy(textColorArgb = base.textColorArgb, forceWhiteText = base.forceWhiteText)
+                                else -> cur.copy(overlayTextColorArgb = base.overlayTextColorArgb)
+                            }
+                        }
+                    }
+                    colorPickerTarget = null
+                    colorPickerOriginal = null
+                }
+            )
+        }
     }
 }
 
 /**
- * In-memory undo history that survives recomposition/navigation within the app process
- * (e.g. Done -> reopen card) but is cleared when the app process dies.
+ * Persistent undo history in SharedPreferences (survives Done/reselect AND closing the app).
+ * Uses immutable List values in a SnapshotStateMap so replacing a widget's list always triggers
+ * recomposition of canUndo (mutating an inner SnapshotStateList never changed map keys).
  */
 private object MaskUndoStore {
-    val stacks = mutableStateMapOf<Long, SnapshotStateList<MaskWidget>>()
+    private const val PREFS_NAME = "mask_undo_history"
+    private const val KEY_STACKS = "stacks_json"
+    private const val MAX_PER_WIDGET = 40
+
+    val stacks = mutableStateMapOf<Long, List<MaskWidget>>()
+    @Volatile private var loaded = false
+
+    @Synchronized
+    fun ensureLoaded(context: Context) {
+        if (loaded) return
+        loaded = true
+        runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val root = org.json.JSONObject(prefs.getString(KEY_STACKS, "{}") ?: "{}")
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val id = k.toLongOrNull() ?: continue
+                val list = MaskPrefsRepo.decodeWidgetList(root.optString(k, ""))
+                if (list.isNotEmpty()) stacks[id] = list.takeLast(MAX_PER_WIDGET)
+            }
+        }
+    }
+
+    private fun persist(context: Context) {
+        runCatching {
+            val root = org.json.JSONObject()
+            stacks.forEach { (id, list) ->
+                if (list.isNotEmpty()) root.put(id.toString(), MaskPrefsRepo.encodeWidgetList(list))
+            }
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_STACKS, root.toString()).apply()
+        }
+    }
+
+    fun push(context: Context, widget: MaskWidget) {
+        ensureLoaded(context)
+        val cur = stacks[widget.id].orEmpty()
+        if (cur.lastOrNull() == widget) return
+        stacks[widget.id] = (cur + widget).takeLast(MAX_PER_WIDGET)
+        persist(context)
+    }
+
+    fun pop(context: Context, widgetId: Long): MaskWidget? {
+        ensureLoaded(context)
+        val cur = stacks[widgetId].orEmpty()
+        if (cur.isEmpty()) return null
+        val prev = cur.last()
+        stacks[widgetId] = if (cur.size == 1) emptyList() else cur.dropLast(1)
+        persist(context)
+        return prev
+    }
 }
 
 private data class MaskWidgetActions(
     val onMove: (nxDp: Float, nyDp: Float) -> Unit,
+    val onMoveNoUndo: (nxDp: Float, nyDp: Float) -> Unit,
     val onResize: (xDp: Float, yDp: Float, widthDp: Float, heightDp: Float, zoomAtStart: Float) -> Unit,
+    val onResizeNoUndo: (xDp: Float, yDp: Float, widthDp: Float, heightDp: Float) -> Unit,
     val onRemove: () -> Unit,
     val onRefresh: () -> Unit,
     val onToggleScaleContent: () -> Unit,
@@ -820,6 +1052,7 @@ private data class MaskWidgetActions(
     val onResetScaleMode: () -> Unit,
     val onToggleHelp: () -> Unit,
     val onBeginEdit: () -> Unit,
+    val onPushUndoSnapshot: (MaskWidget) -> Unit,
     val onUpdate: ((MaskWidget) -> MaskWidget) -> Unit,
     val onMoveText: (tx: Float, ty: Float) -> Unit,
     val onUndo: () -> Unit,
@@ -848,135 +1081,6 @@ private fun activeFrame(
 }
 
 @Composable
-private fun BoxScope.MaskToolLegend(onDismiss: () -> Unit) {
-    val cyan = Color(0xFF00E5FF)
-    val accent = Color(0xFF4A90E2)
-    val green = Color(0xFF7CFFB2)
-    val amber = Color(0xFFFFC107)
-    val subtle = Color(0xFF9AA7B8)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.86f))
-            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
-        contentAlignment = Alignment.Center
-    ) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 24.dp)
-                .clickable { }
-                .border(1.dp, accent, RoundedCornerShape(18.dp)),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1018)),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(cyan.copy(alpha = 0.14f))
-                            .border(1.dp, cyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Filled.HelpOutline, contentDescription = null, tint = cyan, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("MASK EDITOR GUIDE", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                        Text("Tap outside anywhere to close", style = MaterialTheme.typography.labelSmall, color = subtle)
-                    }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = subtle, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                data class GuideItem(val icon: ImageVector, val tint: Color, val title: String, val desc: String)
-                val sections = listOf(
-                    "Panel & Gestures" to listOf(
-                        GuideItem(Icons.Filled.DragIndicator, accent, "Move panel", "Drag the top header bar to place the editor panel anywhere on screen."),
-                        GuideItem(Icons.Filled.KeyboardArrowDown, accent, "Collapse / Expand", "Tap the arrow in the header to fold the panel and inspect the widget."),
-                        GuideItem(Icons.Filled.Check, green, "Done & Exit", "Tap Done or empty space to lock. Double-tap empty space or press Back to exit.")
-                    ),
-                    "Canvas Frame" to listOf(
-                        GuideItem(Icons.Filled.DragIndicator, accent, "Move canvas bar", "Drag the blue MOVE CANVAS pill above the top edge to move the frame anywhere."),
-                        GuideItem(Icons.Filled.CropFree, accent, "Resize frame", "Drag any blue corner bracket (outside Crop tab) to resize the canvas frame."),
-                        GuideItem(Icons.Filled.OpenWith, green, "Move widget inside", "While the canvas is selected (in any tab), drag inside to reposition the widget inside the frame.")
-                    ),
-                    "Crop Window" to listOf(
-                        GuideItem(Icons.Filled.Crop, cyan, "Hide-only crop", "Cyan window hides outside pixels without zooming. Presets snap to Full, 1:1, 16:9, or 4:3."),
-                        GuideItem(Icons.Filled.AspectRatio, cyan, "4 corner knobs", "Drag any of the 4 glowing corner knobs to resize freely. Drag the cyan edge to move the window."),
-                        GuideItem(Icons.Filled.CenterFocusStrong, cyan, "Center & Apply", "Use Center widget to reset pan. Apply saves the exact selected area; Cancel reverts.")
-                    ),
-                    "Transform, Look & Text" to listOf(
-                        GuideItem(Icons.Filled.ZoomIn, green, "Transform tab", "Zoom widget inside the canvas, switch Frame/Content scale, rotate, flip H/V, or nudge."),
-                        GuideItem(Icons.Filled.Palette, amber, "Look & color picker", "Set opacity, corner radius, background, and tint. Tap Pick for full RGBA & hex color picker."),
-                        GuideItem(Icons.Filled.TextFields, amber, "Text tab", "Add a draggable caption with size slider, center/clear buttons, and full color picker.")
-                    ),
-                    "Bottom Toolbar" to listOf(
-                        GuideItem(Icons.Filled.Undo, cyan, "Undo history", "Restores previous edits even after tapping Done and reselecting (kept until app closes)."),
-                        GuideItem(Icons.Filled.RestartAlt, amber, "Reset", "Returns crop, position, zoom, colors, opacity, rotation, and caption to defaults."),
-                        GuideItem(Icons.Filled.Refresh, green, "Refresh", "Forces the widget to reload fresh data from its source app."),
-                        GuideItem(Icons.Filled.DeleteOutline, Color(0xFFFF5252), "Remove", "Deletes this widget from the mask (asks for confirmation first).")
-                    )
-                )
-
-                sections.forEach { (heading, items) ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0E1622))
-                            .border(1.dp, Color(0xFF21344B), RoundedCornerShape(12.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = heading.uppercase(),
-                            color = accent,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        items.forEach { item ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(item.tint.copy(alpha = 0.14f))
-                                        .border(1.dp, item.tint.copy(alpha = 0.4f), RoundedCornerShape(8.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(item.icon, contentDescription = null, tint = item.tint, modifier = Modifier.size(16.dp))
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.title, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                    Text(item.desc, color = Color(0xFFB4C4D8), style = MaterialTheme.typography.bodySmall, fontSize = 11.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun BoxScope.MaskWidgetItem(
     hostManager: WidgetHostManager,
     widget: MaskWidget,
@@ -998,11 +1102,23 @@ private fun BoxScope.MaskWidgetItem(
     val density = LocalDensity.current
     val pxPerDp = density.density
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
-    // One cached host view per appWidgetId at the provider's native size, shared with
-    // every preview. Placement/zoom/pan inside canvas + window clipping via shared math.
     val (baseWidth, baseHeight) = hostManager.nativeSize(info)
     val hostView = remember(widget.appWidgetId, info, refreshNonce) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
+    }
+
+    // Re-apply style immediately whenever color/mode changes (AndroidView.update may be skipped
+    // by Compose when the modifier is unchanged, which previously delayed live color previews).
+    LaunchedEffect(hostView, widget.backgroundMode, widget.forceWhiteText, widget.backgroundColorArgb, widget.textColorArgb) {
+        if (hostView != null) {
+            hostManager.applyWidgetStyle(
+                hostView,
+                widget.backgroundMode,
+                widget.forceWhiteText,
+                widget.backgroundColorArgb,
+                widget.textColorArgb
+            )
+        }
     }
 
     val frame = activeFrame(widget, dragFrame, nudgeX, nudgeY)
@@ -1018,13 +1134,16 @@ private fun BoxScope.MaskWidgetItem(
     val winTopDp = winNorm[1] * frameHeightDp
     val winWDp = (winNorm[2] * frameWidthDp).coerceAtLeast(1f)
     val winHDp = (winNorm[3] * frameHeightDp).coerceAtLeast(1f)
+
     var livePanX by remember(widget.id) { mutableStateOf<Float?>(null) }
     var livePanY by remember(widget.id) { mutableStateOf<Float?>(null) }
     var draggingPan by remember(widget.id) { mutableStateOf(false) }
-    LaunchedEffect(widget.contentOffsetXDp, widget.contentOffsetYDp, draggingPan) {
-        if (!draggingPan) {
-            livePanX = null
-            livePanY = null
+    LaunchedEffect(widget.contentOffsetXDp, widget.contentOffsetYDp, draggingPan, livePanX, livePanY) {
+        if (!draggingPan && livePanX != null && livePanY != null) {
+            if (abs(widget.contentOffsetXDp - livePanX!!) < 0.75f && abs(widget.contentOffsetYDp - livePanY!!) < 0.75f) {
+                livePanX = null
+                livePanY = null
+            }
         }
     }
     val panX = if (cropPreview) (cropPanDraft?.getOrNull(0) ?: widget.contentOffsetXDp) else (livePanX ?: widget.contentOffsetXDp)
@@ -1051,14 +1170,12 @@ private fun BoxScope.MaskWidgetItem(
         return
     }
 
-    // Outer frame = the user-controlled canvas on the mask. Inside it, a window-sized
-    // clipped container hides all widget pixels outside the crop window (no zoom-to-fit).
-    // During crop editing we clip to the full frame and dim outside in CropWindowOverlay,
-    // so Apply only removes the dimming and never moves/scales a single visible pixel.
-    val clipLeft = if (cropPreview) 0f else winLeftDp
-    val clipTop = if (cropPreview) 0f else winTopDp
-    val clipW = if (cropPreview) frameWidthDp else winWDp
-    val clipH = if (cropPreview) frameHeightDp else winHDp
+    // EXACT window clip at ALL times, including while cropPreview is active.
+    // Pixels inside the cyan window during crop are 100% identical after Apply.
+    val clipLeft = winLeftDp
+    val clipTop = winTopDp
+    val clipW = winWDp
+    val clipH = winHDp
     val widgetLeftInClip = transform.translationXDp - clipLeft
     val widgetTopInClip = transform.translationYDp - clipTop
     val radiusDp = widget.cornerRadiusDp.coerceIn(0f, 48f)
@@ -1067,7 +1184,6 @@ private fun BoxScope.MaskWidgetItem(
     val latestDragFrame by rememberUpdatedState(dragFrame)
     val latestFrameW by rememberUpdatedState(frameWidthDp)
     val latestFrameH by rememberUpdatedState(frameHeightDp)
-    val latestRotDeg by rememberUpdatedState(rotDeg)
     val latestOnDragFrameChange by rememberUpdatedState(onDragFrameChange)
     val latestOnDragActiveChange by rememberUpdatedState(onDragActiveChange)
     val latestActions by rememberUpdatedState(actions)
@@ -1130,9 +1246,9 @@ private fun BoxScope.MaskWidgetItem(
             // CropWindowOverlay (viewport level, unclipped) owns all touches in crop mode.
         } else if (editMode) {
             if (selected) {
-                // While the canvas is selected (in ANY editor tab: Crop, Transform, Look, Text),
-                // dragging inside the frame repositions the widget INSIDE the canvas.
-                // To move the outer canvas frame, drag the blue MOVE CANVAS pill above the top edge.
+                // Whenever the canvas is selected (ANY tab: Crop, Transform, Look, Text), dragging
+                // the widget repositions it INSIDE the canvas. dragAmount is already in local
+                // unrotated coords because pointerInput sits inside graphicsLayer(rotationZ).
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1141,34 +1257,33 @@ private fun BoxScope.MaskWidgetItem(
                             var startPanY = 0f
                             var accDx = 0f
                             var accDy = 0f
-                            var cosR = 1f
-                            var sinR = 0f
+                            var pushedUndo = false
                             detectDragGestures(
                                 onDragStart = {
                                     val w = latestWidget
-                                    val rad = Math.toRadians(latestRotDeg.toDouble())
-                                    cosR = cos(rad).toFloat()
-                                    sinR = sin(rad).toFloat()
                                     startPanX = livePanX ?: w.contentOffsetXDp
                                     startPanY = livePanY ?: w.contentOffsetYDp
                                     accDx = 0f; accDy = 0f
+                                    pushedUndo = false
                                     draggingPan = true
-                                    latestActions.onBeginEdit()
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    val dxScreen = with(density) { dragAmount.x.toDp().value }
-                                    val dyScreen = with(density) { dragAmount.y.toDp().value }
-                                    if (!dxScreen.isFinite() || !dyScreen.isFinite()) return@detectDragGestures
-                                    // Convert screen drag delta to canvas-local unrotated coordinates.
-                                    accDx += dxScreen * cosR + dyScreen * sinR
-                                    accDy += -dxScreen * sinR + dyScreen * cosR
+                                    val dxLocal = with(density) { dragAmount.x.toDp().value }
+                                    val dyLocal = with(density) { dragAmount.y.toDp().value }
+                                    if (!dxLocal.isFinite() || !dyLocal.isFinite()) return@detectDragGestures
+                                    accDx += dxLocal
+                                    accDy += dyLocal
+                                    if (!pushedUndo && (accDx != 0f || accDy != 0f)) {
+                                        pushedUndo = true
+                                        latestActions.onBeginEdit()
+                                    }
                                     livePanX = (startPanX + accDx).coerceIn(-2000f, 2000f)
                                     livePanY = (startPanY + accDy).coerceIn(-2000f, 2000f)
                                 },
                                 onDragEnd = {
                                     draggingPan = false
-                                    if (accDx != 0f || accDy != 0f) {
+                                    if (pushedUndo) {
                                         val npx = (startPanX + accDx).coerceIn(-2000f, 2000f)
                                         val npy = (startPanY + accDy).coerceIn(-2000f, 2000f)
                                         livePanX = npx
@@ -1181,15 +1296,21 @@ private fun BoxScope.MaskWidgetItem(
                                 },
                                 onDragCancel = {
                                     draggingPan = false
-                                    livePanX = null
-                                    livePanY = null
+                                    if (pushedUndo) {
+                                        val npx = (startPanX + accDx).coerceIn(-2000f, 2000f)
+                                        val npy = (startPanY + accDy).coerceIn(-2000f, 2000f)
+                                        latestActions.onUpdate { it.copy(contentOffsetXDp = npx, contentOffsetYDp = npy) }
+                                    } else {
+                                        livePanX = null
+                                        livePanY = null
+                                    }
                                 }
                             )
                         }
                 )
             } else {
-                // In edit mode, dragging any widget's frame moves its canvas immediately
-                // (and selects it); a tap selects without moving.
+                // Unselected widget in edit mode: drag moves outer canvas frame (screen-space
+                // offset coords, so raw delta without rotation), tap selects.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1203,15 +1324,10 @@ private fun BoxScope.MaskWidgetItem(
                             var start: FloatArray? = null
                             var accDx = 0f
                             var accDy = 0f
-                            var cosR = 1f
-                            var sinR = 0f
                             detectDragGestures(
                                 onDragStart = {
                                     val w = latestWidget
                                     val df = latestDragFrame
-                                    val rad = Math.toRadians(latestRotDeg.toDouble())
-                                    cosR = cos(rad).toFloat()
-                                    sinR = sin(rad).toFloat()
                                     start = floatArrayOf(
                                         df?.get(0) ?: w.offsetXDp,
                                         df?.get(1) ?: w.offsetYDp,
@@ -1225,11 +1341,11 @@ private fun BoxScope.MaskWidgetItem(
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     val s = start ?: return@detectDragGestures
-                                    val lx = with(density) { dragAmount.x.toDp().value }
-                                    val ly = with(density) { dragAmount.y.toDp().value }
-                                    if (!lx.isFinite() || !ly.isFinite()) return@detectDragGestures
-                                    accDx += lx * cosR - ly * sinR
-                                    accDy += lx * sinR + ly * cosR
+                                    val dx = with(density) { dragAmount.x.toDp().value }
+                                    val dy = with(density) { dragAmount.y.toDp().value }
+                                    if (!dx.isFinite() || !dy.isFinite()) return@detectDragGestures
+                                    accDx += dx
+                                    accDy += dy
                                     val nx = (s[0] + accDx).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                                     val ny = (s[1] + accDy).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                                     latestOnDragFrameChange(floatArrayOf(nx, ny, s[2], s[3]))
@@ -1269,14 +1385,21 @@ private fun BoxScope.MaskWidgetItem(
             )
         }
 
-        // Overlay text sits above the gesture layer so it can be dragged independently
-        // when selected in edit mode ("move the text like a photo caption").
-        // Overlay text sits above the gesture layer, sized to the text itself so only
-        // dragging the caption moves the caption (the rest of the widget still moves normally).
+        // Input (caption) text: draggable independently when selected in edit mode, with
+        // live local position, single coalesced undo entry and commit on release.
         if (widget.overlayText.isNotBlank()) {
-            val latestActions by rememberUpdatedState(actions)
-            val textOffsetX = widget.overlayTextOffsetX.coerceIn(-0.5f, 0.5f)
-            val textOffsetY = widget.overlayTextOffsetY.coerceIn(-0.5f, 0.5f)
+            var liveTextPos by remember(widget.id) { mutableStateOf<Offset?>(null) }
+            var draggingText by remember(widget.id) { mutableStateOf(false) }
+            val committedTx = widget.overlayTextOffsetX.coerceIn(-0.5f, 0.5f)
+            val committedTy = widget.overlayTextOffsetY.coerceIn(-0.5f, 0.5f)
+            LaunchedEffect(committedTx, committedTy, draggingText, liveTextPos) {
+                val lp = liveTextPos
+                if (!draggingText && lp != null && abs(committedTx - lp.x) < 0.002f && abs(committedTy - lp.y) < 0.002f) {
+                    liveTextPos = null
+                }
+            }
+            val textOffsetX = liveTextPos?.x ?: committedTx
+            val textOffsetY = liveTextPos?.y ?: committedTy
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
@@ -1287,28 +1410,48 @@ private fun BoxScope.MaskWidgetItem(
                             )
                         }
                         .then(
-                            if (editMode && selected) {
+                            if (editMode && selected && !cropPreview) {
                                 Modifier.pointerInput(widget.id) {
                                     var startX = 0f
                                     var startY = 0f
                                     var accX = 0f
                                     var accY = 0f
+                                    var pushedUndo = false
                                     detectDragGestures(
                                         onDragStart = {
-                                            startX = textOffsetX
-                                            startY = textOffsetY
+                                            startX = liveTextPos?.x ?: latestWidget.overlayTextOffsetX
+                                            startY = liveTextPos?.y ?: latestWidget.overlayTextOffsetY
                                             accX = 0f; accY = 0f
+                                            pushedUndo = false
+                                            draggingText = true
                                         },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
                                             accX += with(density) { dragAmount.x.toDp().value }
                                             accY += with(density) { dragAmount.y.toDp().value }
-                                            val safeW = frameWidthDp.coerceAtLeast(1f)
-                                            val safeH = frameHeightDp.coerceAtLeast(1f)
-                                            latestActions.onMoveText(
+                                            if (!pushedUndo && (accX != 0f || accY != 0f)) {
+                                                pushedUndo = true
+                                                latestActions.onBeginEdit()
+                                            }
+                                            val safeW = latestFrameW.coerceAtLeast(1f)
+                                            val safeH = latestFrameH.coerceAtLeast(1f)
+                                            liveTextPos = Offset(
                                                 (startX + accX / safeW).coerceIn(-0.5f, 0.5f),
                                                 (startY + accY / safeH).coerceIn(-0.5f, 0.5f)
                                             )
+                                        },
+                                        onDragEnd = {
+                                            draggingText = false
+                                            val lp = liveTextPos
+                                            if (pushedUndo && lp != null) {
+                                                latestActions.onMoveText(lp.x, lp.y)
+                                            } else {
+                                                liveTextPos = null
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            draggingText = false
+                                            liveTextPos = null
                                         }
                                     )
                                 }
@@ -1328,15 +1471,15 @@ private fun BoxScope.MaskWidgetItem(
 
     }
 }
-
 /**
- * Viewport-level crop overlay (NOT inside the canvas clipToBounds or rotation layer for
- * touch). Draws the cyan crop window + dim outside + overlap-safe corner brackets, and
- * handles all crop gestures in one multi-touch controller:
- * - Drag widget / outside window: pan widget inside canvas (Move target = Widget).
- * - Drag cyan edge: move crop window. Drag corners: resize window (pins opposite corner, down to ~14dp).
- * - Two-finger drag anywhere: pan widget inside canvas from any finger position.
- * - Move target = Canvas: single-finger drag moves the outer canvas frame on the mask.
+ * Viewport-level crop overlay. Pure exact window clipping is already applied by MaskWidgetItem
+ * so the cyan window bounds contain the EXACT final pixels. Touch controller covers the whole
+ * viewport and uses fresh geometry on every touch (rememberUpdatedState, keyed only by widget.id):
+ * - Corners: checked FIRST in screen space around exact rotated corner positions (radius 34dp,
+ *   nearest corner wins) -> resize window down to ~14dp pinning opposite corner.
+ * - Cyan border band: moves window. Inside window: follows Drag target chip (default Window = move window).
+ * - Two-finger drag anywhere: pans widget inside canvas. Drag target Widget pans widget inside.
+ * - Drag target Canvas (or MOVE CANVAS outside crop) moves outer canvas frame on mask.
  */
 @Composable
 private fun CropWindowOverlay(
@@ -1356,7 +1499,7 @@ private fun CropWindowOverlay(
     onDraftChange: (FloatArray) -> Unit,
     panDraft: FloatArray?,
     onPanChange: (Float, Float) -> Unit,
-    moveCanvasMode: Boolean,
+    cropDragTarget: Int,
     onDragFrameChange: (FloatArray?) -> Unit,
     onDragActiveChange: (Boolean) -> Unit,
     actions: MaskWidgetActions
@@ -1376,9 +1519,15 @@ private fun CropWindowOverlay(
 
     val latestDraft by rememberUpdatedState(draft)
     val latestPan by rememberUpdatedState(panDraft)
-    val latestMoveCanvas by rememberUpdatedState(moveCanvasMode)
+    val latestTarget by rememberUpdatedState(cropDragTarget)
     val latestWidget by rememberUpdatedState(widget)
     val latestDragFrame by rememberUpdatedState(dragFrame)
+    val latestCanvasX by rememberUpdatedState(canvasX)
+    val latestCanvasY by rememberUpdatedState(canvasY)
+    val latestCanvasW by rememberUpdatedState(canvasW)
+    val latestCanvasH by rememberUpdatedState(canvasH)
+    val latestCosR by rememberUpdatedState(cosR)
+    val latestSinR by rememberUpdatedState(sinR)
     val latestOnDraftChange by rememberUpdatedState(onDraftChange)
     val latestOnPanChange by rememberUpdatedState(onPanChange)
     val latestOnDragFrameChange by rememberUpdatedState(onDragFrameChange)
@@ -1388,66 +1537,95 @@ private fun CropWindowOverlay(
     val cyan = Color(0xFF00E5FF)
     val activeGreen = Color(0xFF7CFFB2)
 
-    // Touch controller covers the whole viewport; drawing is separate so draw order and
-    // hit priority never compete with 44dp handle boxes overlapping each other.
+    // Touch controller: covers the whole viewport (drawn above blue border; blue handles/bar hidden in crop).
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(widget.id, canvasW, canvasH, rotDeg) {
+            .pointerInput(widget.id) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     val startVx = down.position.x / pxPerDp
                     val startVy = down.position.y / pxPerDp
-                    // Viewport -> unrotated canvas-local coordinates around canvas center.
-                    val frameCx = canvasX + canvasW / 2f
-                    val frameCy = canvasY + canvasH / 2f
-                    val ddx = startVx - frameCx
-                    val ddy = startVy - frameCy
-                    val u = canvasW / 2f + ddx * cosR + ddy * sinR
-                    val v = canvasH / 2f - ddx * sinR + ddy * cosR
 
-                    val initNorm = computeCropWindowNorm(latestWidget, canvasW, canvasH, contentW, contentH, latestDraft)
-                    var curWin = floatArrayOf(initNorm[0] * canvasW, initNorm[1] * canvasH, initNorm[2] * canvasW, initNorm[3] * canvasH)
+                    val cX = latestCanvasX
+                    val cY = latestCanvasY
+                    val cW = latestCanvasW.coerceAtLeast(1f)
+                    val cH = latestCanvasH.coerceAtLeast(1f)
+                    val cos0 = latestCosR
+                    val sin0 = latestSinR
+                    val frameCx = cX + cW / 2f
+                    val frameCy = cY + cH / 2f
+
+                    val initNorm = computeCropWindowNorm(latestWidget, cW, cH, contentW, contentH, latestDraft)
+                    var curWin = floatArrayOf(initNorm[0] * cW, initNorm[1] * cH, initNorm[2] * cW, initNorm[3] * cH)
                     var curPanX = latestPan?.getOrNull(0) ?: latestWidget.contentOffsetXDp
                     var curPanY = latestPan?.getOrNull(1) ?: latestWidget.contentOffsetYDp
-                    val minW = minOf(14f, canvasW * 0.5f).coerceAtLeast(4f)
-                    val minH = minOf(14f, canvasH * 0.5f).coerceAtLeast(4f)
-                    val band = minOf(20f, curWin[2] * 0.35f, curWin[3] * 0.35f).coerceAtLeast(6f)
+
+                    // 4 window corners in SCREEN space (identical math to rotated draw box).
+                    fun localToScreen(lx: Float, ly: Float): Offset {
+                        val ox = lx - cW / 2f
+                        val oy = ly - cH / 2f
+                        return Offset(frameCx + ox * cos0 - oy * sin0, frameCy + ox * sin0 + oy * cos0)
+                    }
+                    val wl0 = curWin[0]; val wt0 = curWin[1]
+                    val wr0 = wl0 + curWin[2]; val wb0 = wt0 + curWin[3]
+                    val screenCorners = listOf(
+                        localToScreen(wl0, wt0),
+                        localToScreen(wr0, wt0),
+                        localToScreen(wl0, wb0),
+                        localToScreen(wr0, wb0)
+                    )
 
                     fun hitMode(): Int {
-                        val wl = curWin[0]; val wt = curWin[1]
-                        val wr = wl + curWin[2]; val wb = wt + curWin[3]
-                        val corners = listOf(Offset(wl, wt), Offset(wr, wt), Offset(wl, wb), Offset(wr, wb))
-                        var best = 0
+                        // 1) Exact rotated corner points FIRST (34dp radius, nearest wins).
+                        var bestIdx = 0
                         var bestD = Float.MAX_VALUE
                         for (i in 0 until 4) {
-                            val cxp = corners[i].x - u
-                            val cyp = corners[i].y - v
-                            val d = cxp * cxp + cyp * cyp
-                            if (d < bestD) { bestD = d; best = i }
+                            val dx = screenCorners[i].x - startVx
+                            val dy = screenCorners[i].y - startVy
+                            val d = dx * dx + dy * dy
+                            if (d < bestD) { bestD = d; bestIdx = i }
                         }
-                        if (bestD <= 52f * 52f) return 2 + best
-                        val wl0 = curWin[0]; val wt0 = curWin[1]
-                        val wr0 = wl0 + curWin[2]; val wb0 = wt0 + curWin[3]
+                        if (bestD <= 34f * 34f) return 2 + bestIdx
+
+                        // Convert touch into canvas-local unrotated coords for edge/interior test.
+                        val ddx = startVx - frameCx
+                        val ddy = startVy - frameCy
+                        val u = cW / 2f + ddx * cos0 + ddy * sin0
+                        val v = cH / 2f - ddx * sin0 + ddy * cos0
+                        val band = minOf(18f, curWin[2] * 0.35f, curWin[3] * 0.35f).coerceAtLeast(6f)
                         val inOuter = u >= wl0 - band && u <= wr0 + band && v >= wt0 - band && v <= wb0 + band
                         val onEdge = inOuter && (u <= wl0 + band || u >= wr0 - band || v <= wt0 + band || v >= wb0 - band)
-                        if (onEdge) return 1
-                        return if (latestMoveCanvas) 6 else 0
+                        if (onEdge) return 10
+
+                        val insideInterior = u > wl0 && u < wr0 && v > wt0 && v < wb0
+                        return when (latestTarget) {
+                            1 -> 11 // Widget pan chip
+                            2 -> 12 // Canvas move chip
+                            else -> if (insideInterior) 10 else 11 // Window chip: inside moves window, outside pans widget
+                        }
                     }
 
                     var mode = hitMode()
+                    val minW = minOf(14f, cW * 0.5f).coerceAtLeast(4f)
+                    val minH = minOf(14f, cH * 0.5f).coerceAtLeast(4f)
                     var panAccX = 0f
                     var panAccY = 0f
                     var frameAccX = 0f
                     var frameAccY = 0f
                     var movedCanvas = false
+                    var movedWindow = false
+                    var movedPan = false
+                    var totalScreenMove = 0f
+                    var slopPassed = false
+                    val touchSlopDp = 4f
                     val df0 = latestDragFrame
                     val frameStartX = df0?.get(0) ?: latestWidget.offsetXDp
                     val frameStartY = df0?.get(1) ?: latestWidget.offsetYDp
-                    val frameW0 = df0?.get(2) ?: canvasW
-                    val frameH0 = df0?.get(3) ?: canvasH
-                    if (mode == 6) latestOnDragActiveChange(true)
+                    val frameW0 = df0?.get(2) ?: cW
+                    val frameH0 = df0?.get(3) ?: cH
+                    if (mode == 12) latestOnDragActiveChange(true)
 
                     val prevMap = mutableMapOf<PointerId, Offset>()
                     prevMap[down.id] = down.position
@@ -1456,16 +1634,9 @@ private fun CropWindowOverlay(
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
-                        if (pressed.size >= 2 && mode != 0) {
-                            // Two fingers anywhere immediately switch to widget pan (no jump).
-                            mode = 0
-                            if (movedCanvas) {
-                                latestActions.onMove(
-                                    (frameStartX + frameAccX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
-                                    (frameStartY + frameAccY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
-                                )
-                                movedCanvas = false
-                            }
+                        if (pressed.size >= 2 && mode != 11) {
+                            // Two fingers anywhere switch to widget pan (canvas move still commits below).
+                            mode = 11
                             latestOnDragActiveChange(false)
                         }
 
@@ -1490,16 +1661,22 @@ private fun CropWindowOverlay(
                         val dxScreen = (sumDxPx / cnt) / pxPerDp
                         val dyScreen = (sumDyPx / cnt) / pxPerDp
                         if (!dxScreen.isFinite() || !dyScreen.isFinite()) continue
+                        totalScreenMove += abs(dxScreen) + abs(dyScreen)
+                        // Before touch slop is crossed, don't alter drafts (taps on knobs never dirty crop).
+                        val applyNow = if (slopPassed) true else if (totalScreenMove >= touchSlopDp) { slopPassed = true; true } else false
+                        if (!applyNow) continue
+
                         // Screen delta -> canvas-local unrotated delta (for widget pan & window resize/move).
-                        val ldx = dxScreen * cosR + dyScreen * sinR
-                        val ldy = -dxScreen * sinR + dyScreen * cosR
+                        val ldx = dxScreen * cos0 + dyScreen * sin0
+                        val ldy = -dxScreen * sin0 + dyScreen * cos0
 
                         when (mode) {
-                            1 -> {
-                                val nx = (curWin[0] + ldx).coerceIn(0f, (canvasW - curWin[2]).coerceAtLeast(0f))
-                                val ny = (curWin[1] + ldy).coerceIn(0f, (canvasH - curWin[3]).coerceAtLeast(0f))
+                            10 -> {
+                                val nx = (curWin[0] + ldx).coerceIn(0f, (cW - curWin[2]).coerceAtLeast(0f))
+                                val ny = (curWin[1] + ldy).coerceIn(0f, (cH - curWin[3]).coerceAtLeast(0f))
                                 curWin = floatArrayOf(nx, ny, curWin[2], curWin[3])
-                                latestOnDraftChange(floatArrayOf(nx / canvasW, ny / canvasH, curWin[2] / canvasW, curWin[3] / canvasH))
+                                movedWindow = true
+                                latestOnDraftChange(floatArrayOf(nx / cW, ny / cH, curWin[2] / cW, curWin[3] / cH))
                             }
                             in 2..5 -> {
                                 val k = mode - 2
@@ -1512,32 +1689,33 @@ private fun CropWindowOverlay(
                                         floatArrayOf(nl, nt, (r - nl).coerceAtLeast(minW), (b - nt).coerceAtLeast(minH))
                                     }
                                     1 -> {
-                                        val nr = (r + ldx).coerceIn((l + minW).coerceAtMost(canvasW), canvasW)
+                                        val nr = (r + ldx).coerceIn((l + minW).coerceAtMost(cW), cW)
                                         val nt = (t + ldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
                                         floatArrayOf(l, nt, (nr - l).coerceAtLeast(minW), (b - nt).coerceAtLeast(minH))
                                     }
                                     2 -> {
                                         val nl = (l + ldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
-                                        val nb = (b + ldy).coerceIn((t + minH).coerceAtMost(canvasH), canvasH)
+                                        val nb = (b + ldy).coerceIn((t + minH).coerceAtMost(cH), cH)
                                         floatArrayOf(nl, t, (r - nl).coerceAtLeast(minW), (nb - t).coerceAtLeast(minH))
                                     }
                                     else -> {
-                                        val nr = (r + ldx).coerceIn((l + minW).coerceAtMost(canvasW), canvasW)
-                                        val nb = (b + ldy).coerceIn((t + minH).coerceAtMost(canvasH), canvasH)
+                                        val nr = (r + ldx).coerceIn((l + minW).coerceAtMost(cW), cW)
+                                        val nb = (b + ldy).coerceIn((t + minH).coerceAtMost(cH), cH)
                                         floatArrayOf(l, t, (nr - l).coerceAtLeast(minW), (nb - t).coerceAtLeast(minH))
                                     }
                                 }
                                 curWin = next
+                                movedWindow = true
                                 latestOnDraftChange(
                                     floatArrayOf(
-                                        (next[0] / canvasW).coerceIn(0f, 1f),
-                                        (next[1] / canvasH).coerceIn(0f, 1f),
-                                        (next[2] / canvasW).coerceIn(0f, 1f),
-                                        (next[3] / canvasH).coerceIn(0f, 1f)
+                                        (next[0] / cW).coerceIn(0f, 1f),
+                                        (next[1] / cH).coerceIn(0f, 1f),
+                                        (next[2] / cW).coerceIn(0f, 1f),
+                                        (next[3] / cH).coerceIn(0f, 1f)
                                     )
                                 )
                             }
-                            6 -> {
+                            12 -> {
                                 frameAccX += dxScreen
                                 frameAccY += dyScreen
                                 val nx = (frameStartX + frameAccX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
@@ -1546,18 +1724,20 @@ private fun CropWindowOverlay(
                                 latestOnDragFrameChange(floatArrayOf(nx, ny, frameW0, frameH0))
                             }
                             else -> {
-                                // Widget pan (also 2-finger pan anywhere).
+                                // 11 = Widget pan (also 2-finger pan anywhere).
                                 curPanX = (curPanX + ldx).coerceIn(-2000f, 2000f)
                                 curPanY = (curPanY + ldy).coerceIn(-2000f, 2000f)
                                 panAccX += ldx
                                 panAccY += ldy
-                                if (panAccX != 0f || panAccY != 0f) latestOnPanChange(curPanX, curPanY)
+                                movedPan = true
+                                latestOnPanChange(curPanX, curPanY)
                             }
                         }
                     }
 
-                    if (movedCanvas) {
-                        latestActions.onMove(
+                    if (movedCanvas && (abs(frameAccX) > 0.5f || abs(frameAccY) > 0.5f)) {
+                        // Non-undo commit: canvas pos is part of the crop session snapshot (cropStartWidget).
+                        latestActions.onMoveNoUndo(
                             (frameStartX + frameAccX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
                             (frameStartY + frameAccY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                         )
@@ -1581,20 +1761,18 @@ private fun CropWindowOverlay(
             val t = (winYdp / canvasH * h).coerceIn(0f, h)
             val r = ((winXdp + winWdp) / canvasW * w).coerceIn(l, w)
             val b = ((winYdp + winHdp) / canvasH * h).coerceIn(t, h)
-            val dim = Color.Black.copy(alpha = 0.68f)
+            val dim = Color.Black.copy(alpha = 0.4f)
             drawRect(dim, Offset(0f, 0f), Size(w, t))
             drawRect(dim, Offset(0f, b), Size(w, (h - b).coerceAtLeast(0f)))
             drawRect(dim, Offset(0f, t), Size(l, (b - t).coerceAtLeast(0f)))
             drawRect(dim, Offset(r, t), Size((w - r).coerceAtLeast(0f), (b - t).coerceAtLeast(0f)))
 
-            drawRect(Color.Black.copy(alpha = 0.7f), Offset(l, t), Size(r - l, b - t), style = Stroke(width = 5.dp.toPx()))
-            drawRect(cyan, Offset(l, t), Size(r - l, b - t), style = Stroke(width = 2.2.dp.toPx()))
+            drawRect(Color.Black.copy(alpha = 0.75f), Offset(l, t), Size(r - l, b - t), style = Stroke(width = 6.dp.toPx()))
+            drawRect(cyan, Offset(l, t), Size(r - l, b - t), style = Stroke(width = 2.4.dp.toPx()))
 
-            // Corner brackets + thumb-sized grab knobs on all 4 corners so every corner is
-            // obvious and effortless to drag without accidentally grabbing the widget.
-            val arm = minOf(22.dp.toPx(), (r - l) * 0.44f, (b - t) * 0.44f).coerceAtLeast(6.dp.toPx())
-            val knobOuter = minOf(9.dp.toPx(), (r - l) * 0.25f, (b - t) * 0.25f).coerceAtLeast(5.5.dp.toPx())
-            val knobInner = (knobOuter - 2.2.dp.toPx()).coerceAtLeast(3.dp.toPx())
+            // Large high-contrast grab knobs at the exact window corners (match 34dp screen hit zones).
+            val arm = minOf(20.dp.toPx(), (r - l) * 0.4f, (b - t) * 0.4f).coerceAtLeast(4.dp.toPx())
+            val knobOuter = 13.dp.toPx()
             val corners = listOf(
                 Triple(l, t, 1f to 1f),
                 Triple(r, t, -1f to 1f),
@@ -1608,11 +1786,12 @@ private fun CropWindowOverlay(
                     lineTo(px, py)
                     lineTo(px, py + sy * arm)
                 }
-                drawPath(path, Color.Black.copy(alpha = 0.88f), style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(path, activeGreen, style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawCircle(Color.Black.copy(alpha = 0.9f), radius = knobOuter, center = Offset(px, py))
-                drawCircle(cyan, radius = knobInner, center = Offset(px, py))
-                drawCircle(Color.White, radius = (knobInner * 0.36f).coerceAtLeast(1.8.dp.toPx()), center = Offset(px, py))
+                drawPath(path, Color.Black.copy(alpha = 0.85f), style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, activeGreen, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawCircle(Color.Black.copy(alpha = 0.92f), radius = knobOuter + 2.5.dp.toPx(), center = Offset(px, py))
+                drawCircle(Color.White, radius = knobOuter, center = Offset(px, py))
+                drawCircle(cyan, radius = knobOuter - 2.6.dp.toPx(), center = Offset(px, py))
+                drawCircle(activeGreen, radius = 4.5.dp.toPx(), center = Offset(px, py))
             }
         }
     }
@@ -1622,8 +1801,8 @@ private fun CropWindowOverlay(
     val localOffY = winYdp - canvasH / 2f
     val cornerScreenX = (canvasX + canvasW / 2f) + localOffX * cosR - localOffY * sinR
     val cornerScreenY = (canvasY + canvasH / 2f) + localOffX * sinR + localOffY * cosR
-    val badgeX = (cornerScreenX - 4f).coerceIn(8f, (viewportWidthDp - 116f).coerceAtLeast(8f))
-    val badgeY = (cornerScreenY - 30f).coerceIn(8f, (viewportHeightDp - 36f).coerceAtLeast(8f))
+    val badgeX = (cornerScreenX + 16f).coerceIn(8f, (viewportWidthDp - 116f).coerceAtLeast(8f))
+    val badgeY = (cornerScreenY + 18f).coerceIn(8f, (viewportHeightDp - 36f).coerceAtLeast(8f))
     Box(
         modifier = Modifier
             .offset { IntOffset(badgeX.dp.roundToPx(), badgeY.dp.roundToPx()) }
@@ -1633,7 +1812,7 @@ private fun CropWindowOverlay(
             .padding(horizontal = 7.dp, vertical = 3.dp)
     ) {
         Text(
-            "${winWdp.roundToInt()}×${winHdp.roundToInt()}dp",
+            "${winWdp.roundToInt()}\u00D7${winHdp.roundToInt()}dp",
             color = cyan,
             style = MaterialTheme.typography.labelSmall,
             fontSize = 10.sp,
@@ -1642,7 +1821,6 @@ private fun CropWindowOverlay(
         )
     }
 }
-
 
 /**
  * Corner handles and a movable photo-editor-style panel for the selected widget.
@@ -1669,8 +1847,9 @@ private fun BoxScope.MaskSelectionOverlay(
     cropDirty: Boolean,
     cropPanDraft: FloatArray?,
     onCropPanChange: (Float, Float) -> Unit,
-    cropMoveCanvas: Boolean,
-    onCropMoveCanvasChange: (Boolean) -> Unit,
+    cropDragTarget: Int,
+    onCropDragTargetChange: (Int) -> Unit,
+    onOpenColorPicker: (String) -> Unit,
     onStartCrop: () -> Unit,
     onCropDraftChange: (FloatArray) -> Unit,
     onApplyCrop: () -> Unit,
@@ -1754,34 +1933,7 @@ private fun BoxScope.MaskSelectionOverlay(
         )
     }
 
-    // Window crop overlay sits UNDER the blue canvas frame controls, so the user can
-    // always control the cyan window/widget and the blue canvas frame independently.
-    if (cropActive && cropDraft != null) {
-        CropWindowOverlay(
-            widget = widget,
-            canvasX = xVis,
-            canvasY = yVis,
-            canvasW = fw,
-            canvasH = fh,
-            dragFrame = dragFrame,
-            nudgeX = nudgeX,
-            nudgeY = nudgeY,
-            viewportWidthDp = viewportWidthDp,
-            viewportHeightDp = viewportHeightDp,
-            contentW = contentSize.first,
-            contentH = contentSize.second,
-            draft = cropDraft,
-            onDraftChange = onCropDraftChange,
-            panDraft = cropPanDraft,
-            onPanChange = onCropPanChange,
-            moveCanvasMode = cropMoveCanvas,
-            onDragFrameChange = onDragFrameChange,
-            onDragActiveChange = onDragActiveChange,
-            actions = actions
-        )
-    }
-
-    // Canvas frame controls (blue): always on top, even while crop tool is open.
+    // Blue selection border first so cyan crop border & corner knobs draw crisply on top of it.
     run {
     // Crisp selection border rendered outside opacity/clip so it is always visible and
     // aligned with the rotated corner handles even when opacity is low or corners are rounded.
@@ -1909,11 +2061,33 @@ private fun BoxScope.MaskSelectionOverlay(
         }
     }
 
-    if (widgetVisible) {
-        // Blue corner handles only outside crop so they never collide with cyan crop corners.
-        if (!cropActive) {
-            corners.forEach { (id, pos) -> cornerHandle(id, pos) }
-        }
+    if (cropActive && cropDraft != null) {
+        // Window crop overlay owns the canvas area during crop (handles on top of blue border).
+        CropWindowOverlay(
+            widget = widget,
+            canvasX = xVis,
+            canvasY = yVis,
+            canvasW = fw,
+            canvasH = fh,
+            dragFrame = dragFrame,
+            nudgeX = nudgeX,
+            nudgeY = nudgeY,
+            viewportWidthDp = viewportWidthDp,
+            viewportHeightDp = viewportHeightDp,
+            contentW = contentSize.first,
+            contentH = contentSize.second,
+            draft = cropDraft,
+            onDraftChange = onCropDraftChange,
+            panDraft = cropPanDraft,
+            onPanChange = onCropPanChange,
+            cropDragTarget = cropDragTarget,
+            onDragFrameChange = onDragFrameChange,
+            onDragActiveChange = onDragActiveChange,
+            actions = actions
+        )
+    }
+    if (widgetVisible && !cropActive) {
+        corners.forEach { (id, pos) -> cornerHandle(id, pos) }
 
         // Blue CANVAS MOVE bar above the top edge: easiest way to reposition the canvas
         // frame anywhere on the mask, without overlapping top crop edges or corners.
@@ -2061,8 +2235,12 @@ private fun BoxScope.MaskSelectionOverlay(
             cropDirty = cropDirty,
             cropPanDraft = cropPanDraft,
             onCropPanChange = onCropPanChange,
-            cropMoveCanvas = cropMoveCanvas,
-            onCropMoveCanvasChange = onCropMoveCanvasChange,
+            cropDragTarget = cropDragTarget,
+            onCropDragTargetChange = onCropDragTargetChange,
+            onOpenColorPicker = onOpenColorPicker,
+            frameWDp = fw,
+            frameHDp = fh,
+            panelMaxHeightDp = (viewportHeightDp - clampedY - 8f).coerceAtLeast(200f),
             onStartCrop = onStartCrop,
             onCropDraftChange = onCropDraftChange,
             onApplyCrop = onApplyCrop,
@@ -2091,8 +2269,12 @@ private fun MaskEditorPanel(
     cropDirty: Boolean,
     cropPanDraft: FloatArray?,
     onCropPanChange: (Float, Float) -> Unit,
-    cropMoveCanvas: Boolean,
-    onCropMoveCanvasChange: (Boolean) -> Unit,
+    cropDragTarget: Int,
+    onCropDragTargetChange: (Int) -> Unit,
+    onOpenColorPicker: (String) -> Unit,
+    frameWDp: Float,
+    frameHDp: Float,
+    panelMaxHeightDp: Float,
     onStartCrop: () -> Unit,
     onCropDraftChange: (FloatArray) -> Unit,
     onApplyCrop: () -> Unit,
@@ -2106,6 +2288,7 @@ private fun MaskEditorPanel(
     // Local text field state avoids DataStore round-trip reordering keystrokes while typing.
     var textValue by remember(widget.id) { mutableStateOf(TextFieldValue(widget.overlayText)) }
     var lastCommittedText by remember(widget.id) { mutableStateOf(widget.overlayText) }
+    var lastTextUndoAt by remember(widget.id) { mutableStateOf(0L) }
     LaunchedEffect(widget.overlayText) {
         if (widget.overlayText != lastCommittedText) {
             textValue = textValue.copy(text = widget.overlayText)
@@ -2113,7 +2296,13 @@ private fun MaskEditorPanel(
         }
     }
 
-    var colorPickerTarget by remember(widget.id) { mutableStateOf<String?>(null) }
+    // Safety net: crop session never stays open while viewing another section.
+    LaunchedEffect(tab) {
+        if (tab != 0 && cropActive) {
+            if (cropDirty) onApplyCrop() else onDiscardCrop()
+        }
+    }
+
     val panelBg = Color(0xEC0B111A)
     val headerBg = Color(0xFF142030)
     val accent = Color(0xFF4A90E2)
@@ -2121,7 +2310,8 @@ private fun MaskEditorPanel(
     val dangerRed = Color(0xFFFF5252)
     val subtleText = Color(0xFF8FA3BA)
     val labelText = Color(0xFFC8DCF5)
-    val (dispW, dispH) = widget.displayFrameSize()
+    val dispW = frameWDp
+    val dispH = frameHDp
 
     val tabs = listOf(
         "Crop" to Icons.Filled.Crop,
@@ -2138,6 +2328,7 @@ private fun MaskEditorPanel(
         danger: Boolean = false,
         enabled: Boolean = true,
         rotateIconDeg: Float = 0f,
+        modifier: Modifier = Modifier,
         onClick: () -> Unit
     ) {
         val borderColor = when {
@@ -2159,12 +2350,12 @@ private fun MaskEditorPanel(
             else -> Color.White
         }
         Row(
-            modifier = Modifier
+            modifier = modifier
                 .clip(RoundedCornerShape(9.dp))
                 .background(bg)
                 .border(1.dp, borderColor, RoundedCornerShape(9.dp))
                 .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -2243,6 +2434,46 @@ private fun MaskEditorPanel(
     }
 
     @Composable
+    fun ColorPickerButton(
+        swatchColor: Int?,
+        isCustom: Boolean,
+        subtitle: String,
+        onClick: () -> Unit
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color(0xFF152436))
+                .border(1.5.dp, if (isCustom) activeGreen else accent, RoundedCornerShape(11.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (swatchColor == null) Color(0xFF2B3A4D) else Color(swatchColor))
+                    .border(1.dp, Color(0xFF8FA3BA), RoundedCornerShape(7.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (swatchColor == null) {
+                    Icon(Icons.Filled.RestartAlt, contentDescription = "Auto", tint = labelText, modifier = Modifier.size(15.dp))
+                } else if (swatchColor == 0) {
+                    Icon(Icons.Filled.Close, contentDescription = "Clear", tint = Color(0xFFFF8A80), modifier = Modifier.size(15.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Color picker", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                Text(subtitle, color = subtleText, fontSize = 9.sp, maxLines = 1)
+            }
+            Icon(Icons.Filled.Palette, contentDescription = "Open color picker", tint = activeGreen, modifier = Modifier.size(20.dp))
+        }
+    }
+
+    @Composable
     fun EditorSlider(
         icon: ImageVector,
         label: String,
@@ -2291,193 +2522,10 @@ private fun MaskEditorPanel(
         }
     }
 
-    if (colorPickerTarget != null) {
-        val target = colorPickerTarget!!
-        val pickerTitle = when (target) {
-            "bg" -> "Background color"
-            "tint" -> "Widget text / icon tint"
-            else -> "Caption text color"
-        }
-        val initial = when (target) {
-            "bg" -> widget.backgroundColorArgb ?: 0xFF000000.toInt()
-            "tint" -> widget.textColorArgb ?: 0xFFFFFFFF.toInt()
-            else -> widget.overlayTextColorArgb
-        }
-        var cr by remember(target, initial) { mutableIntStateOf((initial shr 16) and 0xFF) }
-        var cg by remember(target, initial) { mutableIntStateOf((initial shr 8) and 0xFF) }
-        var cb by remember(target, initial) { mutableIntStateOf(initial and 0xFF) }
-        var ca by remember(target, initial) { mutableIntStateOf((initial ushr 24) and 0xFF) }
-        val previewArgb = (ca shl 24) or (cr shl 16) or (cg shl 8) or cb
-        var hexInput by remember(target, initial) { mutableStateOf(String.format("%08X", initial)) }
-        fun syncFromRgb(r: Int, g: Int, b: Int, a: Int) {
-            cr = r.coerceIn(0, 255)
-            cg = g.coerceIn(0, 255)
-            cb = b.coerceIn(0, 255)
-            ca = a.coerceIn(0, 255)
-            hexInput = String.format("%08X", (ca shl 24) or (cr shl 16) or (cg shl 8) or cb)
-        }
-        val sliderColors = listOf(
-            Color(0xFFFF5252),
-            Color(0xFF69F0AE),
-            Color(0xFF40C4FF),
-            Color(0xFFB0BEC5)
-        )
-        val swatchRow1 = listOf(
-            0x00000000, 0xFF000000.toInt(), 0xFF1A1A1A.toInt(), 0xFF424242.toInt(),
-            0xFF9E9E9E.toInt(), 0xFFFFFFFF.toInt()
-        )
-        val swatchRow2 = listOf(
-            0xFF00E5FF.toInt(), 0xFF7CFFB2.toInt(), 0xFF4A90E2.toInt(),
-            0xFFB388FF.toInt(), 0xFFFFC107.toInt(), 0xFFFF5252.toInt()
-        )
-        AlertDialog(
-            onDismissRequest = { colorPickerTarget = null },
-            containerColor = Color(0xFF111925),
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Palette, contentDescription = null, tint = activeGreen, modifier = Modifier.size(20.dp))
-                    Text(pickerTitle, color = Color.White, style = MaterialTheme.typography.titleMedium)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(initial))
-                                    .border(1.dp, Color(0xFF6B7F94), RoundedCornerShape(8.dp))
-                            )
-                            Text("Old", color = subtleText, fontSize = 9.sp)
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(previewArgb))
-                                    .border(1.5.dp, activeGreen, RoundedCornerShape(8.dp))
-                            )
-                            Text("New", color = activeGreen, fontSize = 9.sp)
-                        }
-                        OutlinedTextField(
-                            value = hexInput,
-                            onValueChange = { raw ->
-                                val cleaned = raw.replace("#", "").uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(8)
-                                hexInput = cleaned
-                                val parsed = when (cleaned.length) {
-                                    6 -> ("FF$cleaned").toLongOrNull(16)
-                                    8 -> cleaned.toLongOrNull(16)
-                                    else -> null
-                                }
-                                if (parsed != null) {
-                                    val c = parsed.toInt()
-                                    cr = (c shr 16) and 0xFF
-                                    cg = (c shr 8) and 0xFF
-                                    cb = c and 0xFF
-                                    ca = (c ushr 24) and 0xFF
-                                }
-                            },
-                            singleLine = true,
-                            prefix = { Text("#", color = subtleText, fontSize = 12.sp) },
-                            label = { Text("ARGB hex", fontSize = 10.sp) },
-                            textStyle = MaterialTheme.typography.bodySmall.copy(color = activeGreen, fontWeight = FontWeight.SemiBold),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = accent,
-                                unfocusedBorderColor = Color(0xFF355070),
-                                focusedLabelColor = accent,
-                                unfocusedLabelColor = subtleText,
-                                cursorColor = activeGreen
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    val labels = listOf("R", "G", "B", "A")
-                    val vals = listOf(cr, cg, cb, ca)
-                    labels.forEachIndexed { idx, lbl ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text(lbl, color = sliderColors[idx], fontWeight = FontWeight.Bold, modifier = Modifier.width(18.dp), fontSize = 12.sp)
-                            Slider(
-                                value = vals[idx].toFloat(),
-                                onValueChange = { v ->
-                                    val iv = v.roundToInt().coerceIn(0, 255)
-                                    when (idx) {
-                                        0 -> syncFromRgb(iv, cg, cb, ca)
-                                        1 -> syncFromRgb(cr, iv, cb, ca)
-                                        2 -> syncFromRgb(cr, cg, iv, ca)
-                                        else -> syncFromRgb(cr, cg, cb, iv)
-                                    }
-                                },
-                                valueRange = 0f..255f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = sliderColors[idx],
-                                    activeTrackColor = sliderColors[idx],
-                                    inactiveTrackColor = Color(0xFF253447)
-                                ),
-                                modifier = Modifier.weight(1f).height(26.dp)
-                            )
-                            Text(vals[idx].toString(), color = Color.White, modifier = Modifier.width(32.dp), fontSize = 11.sp)
-                        }
-                    }
-                    listOf(swatchRow1, swatchRow2).forEach { rowColors ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            rowColors.forEach { preset ->
-                                val isClear = preset == 0
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isClear) Color(0xFF202A36) else Color(preset))
-                                        .border(
-                                            width = if (previewArgb == preset) 2.dp else 1.dp,
-                                            color = if (previewArgb == preset) activeGreen else Color(0xFF8FA3BA),
-                                            shape = CircleShape
-                                        )
-                                        .clickable {
-                                            syncFromRgb(
-                                                (preset shr 16) and 0xFF,
-                                                (preset shr 8) and 0xFF,
-                                                preset and 0xFF,
-                                                (preset ushr 24) and 0xFF
-                                            )
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isClear) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Transparent", tint = Color(0xFFFF8A80), modifier = Modifier.size(14.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    actions.onBeginEdit()
-                    when (target) {
-                        "bg" -> actions.onUpdate { it.copy(backgroundColorArgb = previewArgb) }
-                        "tint" -> actions.onUpdate { it.copy(textColorArgb = previewArgb, forceWhiteText = previewArgb == 0xFFFFFFFF.toInt()) }
-                        else -> actions.onUpdate { it.copy(overlayTextColorArgb = previewArgb) }
-                    }
-                    colorPickerTarget = null
-                }) { Text("Apply", color = activeGreen, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { colorPickerTarget = null }) { Text("Cancel", color = subtleText) }
-            }
-        )
-    }
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(max = panelMaxHeightDp.dp)
             .border(1.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(16.dp)),
         colors = CardDefaults.cardColors(containerColor = panelBg),
         shape = RoundedCornerShape(16.dp)
@@ -2503,7 +2551,7 @@ private fun MaskEditorPanel(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Photo Editor", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     Text(
-                        "${dispW.roundToInt()}×${dispH.roundToInt()} · ${(zoom * 100).roundToInt()}% · ${(widget.opacity * 100).roundToInt()}%",
+                        "${dispW.roundToInt()}\u00D7${dispH.roundToInt()} \u00B7 ${(zoom * 100).roundToInt()}% \u00B7 ${(widget.opacity * 100).roundToInt()}%",
                         color = subtleText,
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 9.sp,
@@ -2560,11 +2608,18 @@ private fun MaskEditorPanel(
                     }
                 }
 
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                 when (tab) {
-                    // CROP TAB — canvas window crop (hide-only) + widget pan inside canvas
+                    // CROP TAB
                     0 -> {
                         Text(
-                            "Drag any of the 4 corner knobs to resize window, cyan edge to move window, inside to slide widget. Blue MOVE CANVAS bar moves frame.",
+                            "What you see inside cyan is exactly what Apply saves. Drag big cyan corner circles to resize; cyan border moves window.",
                             color = subtleText,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.sp,
@@ -2581,17 +2636,18 @@ private fun MaskEditorPanel(
                                 setDraft(floatArrayOf(0f, 0f, 1f, 1f))
                                 return
                             }
-                            val minWN = (minOf(14f, dispW * 0.5f) / dispW).coerceIn(0.01f, 1f)
-                            val minHN = (minOf(14f, dispH * 0.5f) / dispH).coerceIn(0.01f, 1f)
-                            // Largest window of this dp aspect that fits inside the canvas frame.
-                            var hDp = minOf(dispH, dispW / targetRatio).coerceAtLeast(14f)
+                            val fwLocal = dispW.coerceAtLeast(1f)
+                            val fhLocal = dispH.coerceAtLeast(1f)
+                            val minWN = (minOf(14f, fwLocal * 0.5f) / fwLocal).coerceIn(0.01f, 1f)
+                            val minHN = (minOf(14f, fhLocal * 0.5f) / fhLocal).coerceIn(0.01f, 1f)
+                            var hDp = minOf(fhLocal, fwLocal / targetRatio).coerceAtLeast(14f)
                             var wDp = (hDp * targetRatio).coerceAtLeast(14f)
-                            if (wDp > dispW) {
-                                wDp = dispW
+                            if (wDp > fwLocal) {
+                                wDp = fwLocal
                                 hDp = wDp / targetRatio
                             }
-                            val cw = (wDp / dispW).coerceIn(minWN, 1f)
-                            val ch = (hDp / dispH).coerceIn(minHN, 1f)
+                            val cw = (wDp / fwLocal).coerceIn(minWN, 1f)
+                            val ch = (hDp / fhLocal).coerceIn(minHN, 1f)
                             val centerX = d[0] + d[2] / 2f
                             val centerY = d[1] + d[3] / 2f
                             setDraft(
@@ -2611,56 +2667,54 @@ private fun MaskEditorPanel(
                             ActionChip("16:9", icon = Icons.Filled.Crop169) { setAspect(16f / 9f) }
                             ActionChip("4:3", icon = Icons.Filled.CropLandscape) { setAspect(4f / 3f) }
                         }
-                        // Move target toggle: single-finger drag moves widget vs moves canvas frame.
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Drag:", color = labelText, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                            ActionChip("Widget", icon = Icons.Filled.OpenWith, active = !cropMoveCanvas) {
-                                onCropMoveCanvasChange(false)
-                            }
-                            ActionChip("Canvas", icon = Icons.Filled.CropFree, active = cropMoveCanvas) {
-                                onCropMoveCanvasChange(true)
-                            }
+                            ActionChip("Window", icon = Icons.Filled.Crop, active = cropDragTarget == 0) { onCropDragTargetChange(0) }
+                            ActionChip("Widget", icon = Icons.Filled.OpenWith, active = cropDragTarget == 1) { onCropDragTargetChange(1) }
+                            ActionChip("Canvas", icon = Icons.Filled.CropFree, active = cropDragTarget == 2) { onCropDragTargetChange(2) }
                         }
-                        // Widget zoom inside canvas + recenter widget inside canvas (no window move).
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             ActionChip("", icon = Icons.Filled.Remove) { actions.onZoomChange(1f / 1.15f) }
-                            ActionChip("${(zoom * 100).roundToInt()}%", icon = Icons.Filled.ZoomIn, active = kotlin.math.abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
+                            ActionChip("${(zoom * 100).roundToInt()}%", icon = Icons.Filled.ZoomIn, active = abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
                             ActionChip("", icon = Icons.Filled.Add) { actions.onZoomChange(1.15f) }
                             Spacer(Modifier.weight(1f))
                             ActionChip("Center widget", icon = Icons.Filled.CenterFocusStrong) {
                                 if (cropActive) onCropPanChange(0f, 0f)
-                                else actions.onUpdate { it.copy(contentOffsetXDp = 0f, contentOffsetYDp = 0f) }
+                                else {
+                                    actions.onBeginEdit()
+                                    actions.onUpdate { it.copy(contentOffsetXDp = 0f, contentOffsetYDp = 0f) }
+                                }
                             }
                         }
                         if (cropActive) {
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
                                 Box(Modifier.weight(1f)) {
-                                    ActionChip("Apply", icon = Icons.Filled.Check, active = true) { onApplyCrop() }
+                                    ActionChip("Apply", icon = Icons.Filled.Check, active = true, modifier = Modifier.fillMaxWidth()) { onApplyCrop() }
                                 }
                                 Box(Modifier.weight(1f)) {
-                                    ActionChip("Cancel", icon = Icons.Filled.Close, danger = true) { onDiscardCrop() }
+                                    ActionChip("Cancel", icon = Icons.Filled.Close, danger = true, modifier = Modifier.fillMaxWidth()) { onDiscardCrop() }
                                 }
                             }
                         } else {
                             ActionChip("Open crop window", icon = Icons.Filled.Crop, active = true) { onStartCrop() }
                         }
                         Text(
-                            "Window ${(d[2] * 100).roundToInt()}% × ${(d[3] * 100).roundToInt()}% of canvas (${(d[2] * dispW).roundToInt()}×${(d[3] * dispH).roundToInt()}dp)",
+                            "Window ${(d[2] * 100).roundToInt()}% \u00D7 ${(d[3] * 100).roundToInt()}% of canvas (${(d[2] * dispW).roundToInt()}\u00D7${(d[3] * dispH).roundToInt()}dp) \u00B7 Two-finger drag pans widget",
                             color = activeGreen,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.sp
                         )
                     }
 
-                    // TRANSFORM TAB (Widget Zoom inside canvas, Scale Mode, Rotate, Flip, Canvas Align/Nudge)
+                    // TRANSFORM TAB
                     1 -> {
-                        Text("Zoom scales the widget inside the canvas (canvas frame size stays fixed).", color = subtleText, fontSize = 9.sp, maxLines = 2)
+                        Text("Selected widget is active in every tab: drag widget on mask to slide it inside canvas; drag blue MOVE CANVAS bar to move frame.", color = subtleText, fontSize = 9.sp, maxLines = 3)
                         EditorSlider(Icons.Filled.ZoomIn, "Zoom", zoom, 0.5f..3f, "${(zoom * 100).roundToInt()}%", actions.onBeginEdit) { v ->
                             actions.onSetZoom(v)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                             ActionChip("", icon = Icons.Filled.Remove) { actions.onZoomChange(1f / 1.1f) }
-                            ActionChip("100%", active = kotlin.math.abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
+                            ActionChip("100%", active = abs(zoom - 1f) < 0.01f, onClick = actions.onZoomReset)
                             ActionChip("", icon = Icons.Filled.Add) { actions.onZoomChange(1.1f) }
                             Spacer(Modifier.weight(1f))
                             ActionChip("Frame", icon = Icons.Filled.CropFree, active = !widget.scaleContent) {
@@ -2670,11 +2724,11 @@ private fun MaskEditorPanel(
                                 if (!widget.scaleContent) actions.onToggleScaleContent()
                             }
                         }
-                        EditorSlider(Icons.Filled.RotateRight, "Rotate", widget.rotationDeg, -180f..180f, "${widget.rotationDeg.roundToInt()}°", actions.onBeginEdit) { v ->
+                        EditorSlider(Icons.Filled.RotateRight, "Rotate", widget.rotationDeg, -180f..180f, "${widget.rotationDeg.roundToInt()}\u00B0", actions.onBeginEdit) { v ->
                             actions.onUpdate { it.copy(rotationDeg = v.coerceIn(-180f, 180f)) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ActionChip("-90°", icon = Icons.Filled.RotateLeft) {
+                            ActionChip("-90\u00B0", icon = Icons.Filled.RotateLeft) {
                                 actions.onBeginEdit()
                                 actions.onUpdate {
                                     var next = it.rotationDeg - 90f
@@ -2682,11 +2736,11 @@ private fun MaskEditorPanel(
                                     it.copy(rotationDeg = next)
                                 }
                             }
-                            ActionChip("0°", active = kotlin.math.abs(widget.rotationDeg) < 0.5f) {
+                            ActionChip("0\u00B0", active = abs(widget.rotationDeg) < 0.5f) {
                                 actions.onBeginEdit()
                                 actions.onUpdate { it.copy(rotationDeg = 0f) }
                             }
-                            ActionChip("+90°", icon = Icons.Filled.RotateRight) {
+                            ActionChip("+90\u00B0", icon = Icons.Filled.RotateRight) {
                                 actions.onBeginEdit()
                                 actions.onUpdate {
                                     var next = it.rotationDeg + 90f
@@ -2716,10 +2770,10 @@ private fun MaskEditorPanel(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("Canvas:", color = labelText, fontSize = 10.sp)
-                            ActionChip("←", icon = Icons.Filled.KeyboardArrowUp, rotateIconDeg = 90f) { actions.onMove(widget.offsetXDp - 10f, widget.offsetYDp) }
-                            ActionChip("→", icon = Icons.Filled.KeyboardArrowUp, rotateIconDeg = -90f) { actions.onMove(widget.offsetXDp + 10f, widget.offsetYDp) }
-                            ActionChip("↑", icon = Icons.Filled.KeyboardArrowUp) { actions.onMove(widget.offsetXDp, widget.offsetYDp - 10f) }
-                            ActionChip("↓", icon = Icons.Filled.KeyboardArrowDown) { actions.onMove(widget.offsetXDp, widget.offsetYDp + 10f) }
+                            ActionChip("\u2190", icon = Icons.Filled.KeyboardArrowUp, rotateIconDeg = 90f) { actions.onMove(widget.offsetXDp - 10f, widget.offsetYDp) }
+                            ActionChip("\u2192", icon = Icons.Filled.KeyboardArrowUp, rotateIconDeg = -90f) { actions.onMove(widget.offsetXDp + 10f, widget.offsetYDp) }
+                            ActionChip("\u2191", icon = Icons.Filled.KeyboardArrowUp) { actions.onMove(widget.offsetXDp, widget.offsetYDp - 10f) }
+                            ActionChip("\u2193", icon = Icons.Filled.KeyboardArrowDown) { actions.onMove(widget.offsetXDp, widget.offsetYDp + 10f) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("In frame:", color = labelText, fontSize = 10.sp)
@@ -2742,7 +2796,7 @@ private fun MaskEditorPanel(
                         }
                     }
 
-                    // LOOK TAB (Opacity, Corners, Background, Tint)
+                    // LOOK TAB (Opacity, Corners, Background, Widget text/icon tint)
                     2 -> {
                         EditorSlider(Icons.Filled.Opacity, "Opacity", widget.opacity, 0.1f..1f, "${(widget.opacity * 100).roundToInt()}%", actions.onBeginEdit) { v ->
                             actions.onUpdate { it.copy(opacity = v.coerceIn(0.1f, 1f)) }
@@ -2750,32 +2804,50 @@ private fun MaskEditorPanel(
                         EditorSlider(Icons.Filled.RoundedCorner, "Corners", widget.cornerRadiusDp, 0f..48f, "${widget.cornerRadiusDp.roundToInt()}dp", actions.onBeginEdit) { v ->
                             actions.onUpdate { it.copy(cornerRadiusDp = v.coerceIn(0f, 48f)) }
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Background", color = subtleText, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
-                            ActionChip("Pick", icon = Icons.Filled.Palette, active = widget.backgroundColorArgb != null) { colorPickerTarget = "bg" }
-                        }
+                        Text("Background", color = labelText, style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        ColorPickerButton(
+                            swatchColor = widget.backgroundColorArgb,
+                            isCustom = widget.backgroundColorArgb != null,
+                            subtitle = when {
+                                widget.backgroundColorArgb == 0 -> "Clear (transparent background)"
+                                widget.backgroundColorArgb != null -> "Custom background color active"
+                                widget.backgroundMode == 1 -> "Transparent mode"
+                                widget.backgroundMode == 2 -> "Black background mode"
+                                else -> "Auto (original widget background)"
+                            },
+                            onClick = { onOpenColorPicker("bg") }
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             ActionChip("Auto", active = widget.backgroundColorArgb == null && widget.backgroundMode == 0) {
                                 actions.onBeginEdit()
                                 actions.onUpdate { it.copy(backgroundMode = 0, backgroundColorArgb = null) }
                             }
                             ColorDot(0x00000000, selected = widget.backgroundColorArgb == 0, label = "Clear") {
-                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0) }
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0, backgroundMode = 1) }
                             }
                             ColorDot(0xFF000000.toInt(), selected = widget.backgroundColorArgb == 0xFF000000.toInt(), label = "Black") {
                                 actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0xFF000000.toInt(), backgroundMode = 2) }
                             }
                             ColorDot(0xFF1A1A1A.toInt(), selected = widget.backgroundColorArgb == 0xFF1A1A1A.toInt(), label = "Dark") {
-                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0xFF1A1A1A.toInt()) }
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0xFF1A1A1A.toInt(), backgroundMode = 2) }
                             }
                             ColorDot(0xFFFFFFFF.toInt(), selected = widget.backgroundColorArgb == 0xFFFFFFFF.toInt(), label = "White") {
-                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0xFFFFFFFF.toInt()) }
+                                actions.onBeginEdit(); actions.onUpdate { it.copy(backgroundColorArgb = 0xFFFFFFFF.toInt(), backgroundMode = 2) }
                             }
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Text / icon tint", color = subtleText, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
-                            ActionChip("Pick", icon = Icons.Filled.Palette, active = widget.textColorArgb != null) { colorPickerTarget = "tint" }
-                        }
+
+                        Spacer(Modifier.height(2.dp))
+                        Text("Widget text & icon tint", color = labelText, style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        ColorPickerButton(
+                            swatchColor = widget.textColorArgb ?: if (widget.forceWhiteText) 0xFFFFFFFF.toInt() else null,
+                            isCustom = widget.textColorArgb != null || widget.forceWhiteText,
+                            subtitle = when {
+                                widget.textColorArgb != null -> "Custom text / icon tint active"
+                                widget.forceWhiteText -> "Force white text mode"
+                                else -> "Auto (original widget text colors)"
+                            },
+                            onClick = { onOpenColorPicker("tint") }
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                             ActionChip("Auto", active = widget.textColorArgb == null && !widget.forceWhiteText) {
                                 actions.onBeginEdit()
@@ -2799,12 +2871,16 @@ private fun MaskEditorPanel(
                         }
                     }
 
-                    // TEXT TAB (Caption, Size slider, Center/Clear, Color)
+                    // TEXT TAB (Caption input, Size slider, Center/Clear, Input text color picker)
                     3 -> {
+                        Text("Input text (caption) sits on top of the widget. Drag the text on the mask to move it.", color = subtleText, fontSize = 9.sp, maxLines = 2)
                         OutlinedTextField(
                             value = textValue,
                             onValueChange = { v ->
                                 val next = v.text.take(60)
+                                val now = System.currentTimeMillis()
+                                if (now - lastTextUndoAt > 1200L) actions.onBeginEdit()
+                                lastTextUndoAt = now
                                 textValue = v.copy(text = next)
                                 lastCommittedText = next
                                 actions.onUpdate { it.copy(overlayText = next) }
@@ -2816,6 +2892,7 @@ private fun MaskEditorPanel(
                                 {
                                     IconButton(
                                         onClick = {
+                                            lastTextUndoAt = 0L
                                             textValue = TextFieldValue("")
                                             lastCommittedText = ""
                                             actions.onBeginEdit()
@@ -2825,7 +2902,7 @@ private fun MaskEditorPanel(
                                     ) { Icon(Icons.Filled.Close, contentDescription = "Clear text", tint = subtleText, modifier = Modifier.size(16.dp)) }
                                 }
                             } else null,
-                            placeholder = { Text("Caption on widget (drag to move)", color = subtleText, fontSize = 12.sp) },
+                            placeholder = { Text("Input text on widget (drag to move)", color = subtleText, fontSize = 12.sp) },
                             textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.White),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = accent,
@@ -2842,16 +2919,21 @@ private fun MaskEditorPanel(
                                 actions.onUpdate { it.copy(overlayTextOffsetX = 0f, overlayTextOffsetY = 0f) }
                             }
                             ActionChip("Clear", icon = Icons.Filled.DeleteSweep, danger = widget.overlayText.isNotBlank(), enabled = widget.overlayText.isNotBlank()) {
+                                lastTextUndoAt = 0L
                                 textValue = TextFieldValue("")
                                 lastCommittedText = ""
                                 actions.onBeginEdit()
                                 actions.onUpdate { it.copy(overlayText = "") }
                             }
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Caption color", color = subtleText, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
-                            ActionChip("Pick", icon = Icons.Filled.Palette, active = true) { colorPickerTarget = "overlay" }
-                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text("Input text color", color = labelText, style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        ColorPickerButton(
+                            swatchColor = widget.overlayTextColorArgb,
+                            isCustom = true,
+                            subtitle = "Color of input text (caption) above widget",
+                            onClick = { onOpenColorPicker("overlay") }
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             ColorDot(0xFFFFFFFF.toInt(), selected = widget.overlayTextColorArgb == 0xFFFFFFFF.toInt(), label = "White") {
                                 actions.onBeginEdit(); actions.onUpdate { it.copy(overlayTextColorArgb = 0xFFFFFFFF.toInt()) }
@@ -2874,8 +2956,9 @@ private fun MaskEditorPanel(
                         }
                     }
                 }
+                }
 
-                // Bottom icon action bar.
+                // Bottom icon action bar (always pinned & visible: Undo never scrolls off screen).
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2888,6 +2971,9 @@ private fun MaskEditorPanel(
                     ToolbarIcon(Icons.Filled.Undo, "Undo", enabled = actions.canUndo, onClick = actions.onUndo)
                     ToolbarIcon(Icons.Filled.RestartAlt, "Reset") {
                         if (cropActive) onDiscardCrop()
+                        lastTextUndoAt = 0L
+                        textValue = TextFieldValue("")
+                        lastCommittedText = ""
                         actions.onBeginEdit()
                         actions.onUpdate { w ->
                             w.copy(

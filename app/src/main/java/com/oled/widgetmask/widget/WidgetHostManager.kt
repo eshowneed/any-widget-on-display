@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.RectF
+import android.graphics.PorterDuff
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Bundle
@@ -15,6 +16,7 @@ import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
+import android.widget.ImageView
 import android.widget.RemoteViews
 import android.widget.TextView
 import java.util.WeakHashMap
@@ -327,6 +329,8 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
     private var styleInitialized = false
     private val originalBackgrounds = WeakHashMap<View, Drawable?>()
     private val originalTextColors = WeakHashMap<TextView, ColorStateList>()
+    private val originalImageTints = WeakHashMap<ImageView, ColorStateList?>()
+    private val originalImageTintModes = WeakHashMap<ImageView, PorterDuff.Mode?>()
 
     fun setStyle(backgroundMode: Int, whiteText: Boolean, backgroundColorArgb: Int? = null, textColorArgb: Int? = null) {
         val mode = backgroundMode.coerceIn(0, 2)
@@ -338,7 +342,11 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
         styleBackgroundColorArgb = backgroundColorArgb
         styleTextColorArgb = textColorArgb
         styleInitialized = true
-        runCatching { applyStyle(this) }
+        runCatching { disableClicks(this) }
+        runCatching { applyStyle(this, 0) }
+        // RemoteViews children may inflate/populate slightly after updateAppWidget or after reattach.
+        post { runCatching { disableClicks(this); applyStyle(this, 0) } }
+        postDelayed({ runCatching { applyStyle(this, 0) } }, 250L)
     }
 
     override fun updateAppWidget(remoteViews: RemoteViews?) {
@@ -346,7 +354,9 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
         // Never let a third-party widget view tree crash the host.
         runCatching { disableClicks(this) }
         // RemoteViews may replace children or repaint backgrounds; re-apply chosen styling.
-        runCatching { applyStyle(this) }
+        runCatching { applyStyle(this, 0) }
+        post { runCatching { disableClicks(this); applyStyle(this, 0) } }
+        postDelayed({ runCatching { applyStyle(this, 0) } }, 250L)
     }
 
     override fun onInterceptTouchEvent(ev: android.view.MotionEvent?): Boolean = false
@@ -371,42 +381,56 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
         }
     }
 
-    private fun applyStyle(view: View) {
+    private fun applyStyle(view: View, depth: Int) {
         val customBg = styleBackgroundColorArgb
-        if (customBg != null) {
+        // Background color: paint the host root once and clear inner opaque backgrounds so the
+        // custom color shows through uniformly (never paint colored boxes on every text row).
+        if (customBg != null || styleBackgroundMode == 1 || styleBackgroundMode == 2) {
             if (!originalBackgrounds.containsKey(view)) originalBackgrounds[view] = view.background
-            if (customBg == 0) view.background = null else view.background = ColorDrawable(customBg)
+            view.background = when {
+                customBg != null && depth == 0 -> if (customBg == 0) null else ColorDrawable(customBg)
+                customBg != null -> null
+                styleBackgroundMode == 1 -> null
+                else -> ColorDrawable(Color.BLACK)
+            }
         } else {
-            when (styleBackgroundMode) {
-                1 -> {
-                    if (!originalBackgrounds.containsKey(view)) originalBackgrounds[view] = view.background
-                    view.background = null
-                }
-                2 -> {
-                    if (!originalBackgrounds.containsKey(view)) originalBackgrounds[view] = view.background
-                    view.background = ColorDrawable(Color.BLACK)
-                }
-                else -> {
-                    if (originalBackgrounds.containsKey(view)) {
-                        view.background = originalBackgrounds.remove(view)
-                    }
-                }
+            // Mode 0 ("Auto"/original) and no custom background: restore exact original backgrounds.
+            if (originalBackgrounds.containsKey(view)) {
+                view.background = originalBackgrounds.remove(view)
             }
         }
+
+        val textOverride = styleTextColorArgb ?: if (styleWhiteText) Color.WHITE else null
         if (view is TextView) {
-            val customText = styleTextColorArgb
-            if (customText != null) {
+            if (textOverride != null) {
                 if (!originalTextColors.containsKey(view)) originalTextColors[view] = view.textColors
-                view.setTextColor(customText)
-            } else if (styleWhiteText) {
-                if (!originalTextColors.containsKey(view)) originalTextColors[view] = view.textColors
-                view.setTextColor(Color.WHITE)
+                view.setTextColor(textOverride)
             } else if (originalTextColors.containsKey(view)) {
                 view.setTextColor(originalTextColors.remove(view))
             }
         }
+        if (view is ImageView) {
+            val d = resources.displayMetrics.density
+            val maxIconPx = 72f * d
+            val wPx = if (view.width > 0) view.width.toFloat() else (view.drawable?.intrinsicWidth ?: 0).toFloat()
+            val hPx = if (view.height > 0) view.height.toFloat() else (view.drawable?.intrinsicHeight ?: 0).toFloat()
+            val isIcon = (wPx in 1f..maxIconPx && hPx in 1f..maxIconPx) || originalImageTints.containsKey(view)
+            if (isIcon) {
+                if (textOverride != null) {
+                    if (!originalImageTints.containsKey(view)) {
+                        originalImageTints[view] = view.imageTintList
+                        originalImageTintModes[view] = view.imageTintMode
+                    }
+                    view.imageTintMode = PorterDuff.Mode.SRC_IN
+                    view.imageTintList = ColorStateList.valueOf(textOverride)
+                } else if (originalImageTints.containsKey(view)) {
+                    view.imageTintList = originalImageTints.remove(view)
+                    view.imageTintMode = originalImageTintModes.remove(view)
+                }
+            }
+        }
         if (view is ViewGroup) {
-            for (i in 0 until view.childCount) applyStyle(view.getChildAt(i))
+            for (i in 0 until view.childCount) applyStyle(view.getChildAt(i), depth + 1)
         }
     }
 }

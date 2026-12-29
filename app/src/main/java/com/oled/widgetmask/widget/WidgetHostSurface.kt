@@ -26,7 +26,8 @@ fun Modifier.fixedTopStartSize(width: Dp, height: Dp): Modifier = this.layout { 
     val wPx = width.roundToPx().coerceAtLeast(1)
     val hPx = height.roundToPx().coerceAtLeast(1)
     val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
-    layout(0, 0) {
+    // Report the exact requested size (ignoring parent min/max constraints) and place at (0, 0).
+    layout(wPx, hPx) {
         placeable.place(0, 0)
     }
 }

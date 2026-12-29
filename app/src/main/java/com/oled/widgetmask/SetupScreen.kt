@@ -532,7 +532,7 @@ fun SetupScreen(
                     if (showTopInfo) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Build ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ï¿½ Pure-black OLED mask. Scroll position remembered.",
+                            text = "Build ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) \u2022 Pure-black OLED mask. Scroll position remembered.",
                             style = MaterialTheme.typography.labelSmall,
                             color = OledPalette.TextDim
                         )
@@ -844,67 +844,7 @@ fun SetupScreen(
                         }
                         if (showMaskHelp) {
                             Spacer(Modifier.height(12.dp))
-                            val helpSections = listOf(
-                                "Canvas & Gestures" to listOf(
-                                    Triple(Icons.Filled.OpenWith, "Select & Reposition", "Scroll to browse. Long-press a widget to edit. While selected (in any tab), drag inside the canvas to reposition the widget inside the frame."),
-                                    Triple(Icons.Filled.DragIndicator, "Move Canvas Frame", "Drag the blue MOVE CANVAS pill above the top edge to move the whole frame anywhere on the mask."),
-                                    Triple(Icons.Filled.CropFree, "Resize Frame", "Drag any blue corner handle (outside the Crop tab) to resize the outer canvas frame.")
-                                ),
-                                "Crop Window" to listOf(
-                                    Triple(Icons.Filled.Crop, "Hide-Only Window", "Open the Crop tab: the cyan window hides outside area without zooming. Drag any of the 4 cyan corner knobs to resize, drag edges to move, or drag inside to slide the widget."),
-                                    Triple(Icons.Filled.Check, "Apply / Cancel", "Apply keeps the exact selected pixels in place. Cancel or Back reverts the draft.")
-                                ),
-                                "Zoom, Style & Text" to listOf(
-                                    Triple(Icons.Filled.ZoomIn, "Transform & Zoom", "Transform tab scales, rotates, flips, and aligns widget content inside the fixed canvas frame."),
-                                    Triple(Icons.Filled.Palette, "Custom Color Picker", "Look tab controls opacity, rounded corners, background, and widget tint. Tap Pick to open the color picker with hex & RGBA sliders."),
-                                    Triple(Icons.Filled.TextFields, "Caption Text", "Text tab adds a draggable caption with size, alignment, and full color picker.")
-                                ),
-                                "History & Exit" to listOf(
-                                    Triple(Icons.Filled.Undo, "Undo History", "Undo restores previous edits even after tapping Done and reselecting (kept until the app closes)."),
-                                    Triple(Icons.Filled.RestartAlt, "Reset All", "Reset restores size, crop, position, zoom, colors, opacity, rotation, and caption to defaults."),
-                                    Triple(Icons.Filled.Check, "Lock & Exit", "Tap empty space to deselect and lock. Double-tap empty space or press Back to exit the mask.")
-                                )
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                helpSections.forEach { (sectionTitle, items) ->
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFF0A111A))
-                                            .border(1.dp, OledPalette.Border.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = sectionTitle.uppercase(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = OledPalette.Cyan,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        items.forEach { (icon, title, body) ->
-                                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(28.dp)
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(OledPalette.Cyan.copy(alpha = 0.14f))
-                                                        .border(1.dp, OledPalette.Cyan.copy(alpha = 0.35f), RoundedCornerShape(8.dp)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(icon, contentDescription = null, tint = OledPalette.Cyan, modifier = Modifier.size(16.dp))
-                                                }
-                                                Spacer(Modifier.width(10.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(title, style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                                    Spacer(Modifier.height(1.dp))
-                                                    Text(body, style = MaterialTheme.typography.bodySmall, color = OledPalette.TextDim)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            HelpGuideSections()
                         }
                     }
                 }
@@ -986,9 +926,10 @@ private fun WidgetRow(
                             .align(Alignment.TopEnd)
                             .padding(6.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .border(1.dp, OledPalette.Border, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                            .background(Color(0xD9101A24))
+                            .border(1.dp, if (showOriginal) OledPalette.Violet else OledPalette.Cyan, RoundedCornerShape(8.dp))
+                            .clickable { showOriginal = !showOriginal }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = if (showOriginal) "WIDGET" else "MASK VIEW",
@@ -1086,8 +1027,8 @@ private fun WidgetPreview(
     modifier: Modifier = Modifier,
     showCropOutline: Boolean = false,
     applyCrop: Boolean = true,
-    // When true, render using the same frame/zoom/crop/scale rules as MaskActivity so the
-    // preview matches what the mask shows. When false, show the original full widget.
+    // When true, render the exact crop window area using MaskActivity's rules, centered.
+    // When false, render the original unstyled full widget uniformly centered.
     showAsMask: Boolean = false
 ) {
     val info = remember(widget.appWidgetId) { hostManager.getInfo(widget.appWidgetId) }
@@ -1096,254 +1037,214 @@ private fun WidgetPreview(
     val hostView = remember(widget.appWidgetId, info) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
     }
-    // Some large providers declare a big minWidth/minHeight but inflate a smaller
-    // wrap_content layout. Track the real drawn content bounds so previews center/fit
-    // the visible widget instead of empty host padding.
-    var contentBounds by remember(widget.appWidgetId) { mutableStateOf<android.graphics.RectF?>(null) }
+
+    // Apply style immediately on mode/color changes (AndroidView.update is not guaranteed
+    // to run when Compose skips an unchanged modifier update, which delayed style previews).
+    LaunchedEffect(
+        hostView,
+        showAsMask,
+        widget.backgroundMode,
+        widget.forceWhiteText,
+        widget.backgroundColorArgb,
+        widget.textColorArgb
+    ) {
+        val v = hostView
+        if (v != null) {
+            if (showAsMask) {
+                hostManager.applyWidgetStyle(
+                    v,
+                    widget.backgroundMode,
+                    widget.forceWhiteText,
+                    widget.backgroundColorArgb,
+                    widget.textColorArgb
+                )
+            } else {
+                // Original (before edits): restore unstyled widget appearance.
+                hostManager.applyWidgetStyle(v, 0, false, null, null)
+            }
+        }
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-    BoxWithConstraints(modifier = modifier.clipToBounds().background(Color.Black)) {
-        val pxPerDp = LocalDensity.current.density
-        if (hostView == null || maxWidth < 40.dp || maxHeight < 32.dp) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "NO SIGNAL",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OledPalette.TextDim
-                )
-            }
-        } else {
-            val boxW = maxWidth.value
-            val boxH = maxHeight.value
-            val cLeft = contentBounds?.left ?: 0f
-            val cTop = contentBounds?.top ?: 0f
-            val cW = (contentBounds?.width() ?: baseW.toFloat()).coerceAtLeast(1f)
-            val cH = (contentBounds?.height() ?: baseH.toFloat()).coerceAtLeast(1f)
-            val (frameW0, frameH0) = widget.displayFrameSize()
-            val visCropRegion = if (applyCrop) {
-                visibleWidgetCrop(widget, frameW0, frameH0, baseW.toFloat(), baseH.toFloat())
-            } else null
-            val styleHostView: (android.appwidget.AppWidgetHostView) -> Unit = { view ->
-                if (showAsMask) {
-                    hostManager.applyWidgetStyle(
-                        view,
-                        widget.backgroundMode,
-                        widget.forceWhiteText,
-                        widget.backgroundColorArgb,
-                        widget.textColorArgb
+        BoxWithConstraints(modifier = modifier.clipToBounds().background(Color.Black)) {
+            val pxPerDp = LocalDensity.current.density
+            if (hostView == null || maxWidth < 40.dp || maxHeight < 32.dp) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "NO SIGNAL",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OledPalette.TextDim
                     )
-                } else {
-                    // Original (before edits): restore unstyled widget appearance.
-                    hostManager.applyWidgetStyle(view, 0, false, null, null)
                 }
-                view.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                view.isClickable = false
-                view.isLongClickable = false
-                view.isFocusable = false
-                view.isFocusableInTouchMode = false
-                // Post after Android layout so the inflated RemoteViews child has real bounds.
-                view.post {
-                    val b = hostManager.hostContentBoundsDp(view)
-                    val old = contentBounds
-                    val changed = when {
-                        b == null && old != null -> true
-                        b != null && old == null -> true
-                        b != null && old != null ->
-                            abs(b.left - old.left) > 1f || abs(b.top - old.top) > 1f ||
-                                abs(b.width() - old.width()) > 1f || abs(b.height() - old.height()) > 1f
-                        else -> false
+            } else {
+                val boxW = maxWidth.value
+                val boxH = maxHeight.value
+                val styleHostView: (android.appwidget.AppWidgetHostView) -> Unit = { view ->
+                    if (showAsMask) {
+                        hostManager.applyWidgetStyle(
+                            view,
+                            widget.backgroundMode,
+                            widget.forceWhiteText,
+                            widget.backgroundColorArgb,
+                            widget.textColorArgb
+                        )
+                    } else {
+                        hostManager.applyWidgetStyle(view, 0, false, null, null)
                     }
-                    if (changed) contentBounds = b
+                    view.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    view.isClickable = false
+                    view.isLongClickable = false
+                    view.isFocusable = false
+                    view.isFocusableInTouchMode = false
                 }
-            }
 
-            if (showAsMask) {
-                // Exact same model as MaskActivity: fixed canvas frame, widget placed inside
-                // via computeWidgetTransform (base fit or native, * maskZoom, + pan), and pixels
-                // outside the canvas crop window hidden by clipping (never zoom-to-fit).
-                // Card framing only zooms/centers the preview BOX around the visible region;
-                // widget and crop window share one uniform factor `fit` so they never diverge.
-                val (frameW, frameH) = widget.displayFrameSize()
-                val bwF = baseW.toFloat()
-                val bhF = baseH.toFloat()
-                val winOverride = if (applyCrop) null else floatArrayOf(0f, 0f, 1f, 1f)
-                val win = computeCropWindowNorm(widget, frameW, frameH, bwF, bhF, winOverride)
-                val winL = win[0] * frameW
-                val winT = win[1] * frameH
-                val winR = (win[0] + win[2]) * frameW
-                val winB = (win[1] + win[3]) * frameH
-                val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
-                val maskT = computeWidgetTransform(
-                    baseW = bwF,
-                    baseH = bhF,
-                    frameW = frameW,
-                    frameH = frameH,
-                    scaleContent = widget.scaleContent,
-                    maskZoom = widget.maskZoom.coerceIn(0.5f, 3f),
-                    panXDp = widget.contentOffsetXDp,
-                    panYDp = widget.contentOffsetYDp
-                )
-                // Visible region in frame coords = window ∩ rendered widget rect (fallback window).
-                val wRight = maskT.translationXDp + bwF * maskT.scaleX
-                val wBottom = maskT.translationYDp + bhF * maskT.scaleY
-                val vL = maxOf(winL, maskT.translationXDp)
-                val vT = maxOf(winT, maskT.translationYDp)
-                val vR = minOf(winR, wRight)
-                val vB = minOf(winB, wBottom)
-                val hasVis = vR - vL >= 1f && vB - vT >= 1f
-                val visLeft = if (hasVis) vL else winL
-                val visTop = if (hasVis) vT else winT
-                val visW = if (hasVis) (vR - vL) else (winR - winL).coerceAtLeast(1f)
-                val visH = if (hasVis) (vB - vT) else (winB - winT).coerceAtLeast(1f)
-                var fit = minOf(boxW / visW, boxH / visH).coerceAtLeast(0.01f)
-                if (rotDeg != 0f) {
-                    val rad = Math.toRadians(rotDeg.toDouble())
-                    val c = abs(cos(rad)).toFloat()
-                    val s = abs(sin(rad)).toFloat()
-                    val rotW = visW * fit * c + visH * fit * s
-                    val rotH = visW * fit * s + visH * fit * c
-                    fit *= minOf(boxW / rotW.coerceAtLeast(1f), boxH / rotH.coerceAtLeast(1f)).coerceAtMost(1f)
-                }
-                val dispW = frameW * fit
-                val dispH = frameH * fit
-                val radCenter = Math.toRadians(rotDeg.toDouble())
-                val cosCenter = cos(radCenter).toFloat()
-                val sinCenter = sin(radCenter).toFloat()
-                val visRelX = (visLeft + visW / 2f - frameW / 2f) * fit
-                val visRelY = (visTop + visH / 2f - frameH / 2f) * fit
-                val rotVisCx = visRelX * cosCenter - visRelY * sinCenter
-                val rotVisCy = visRelX * sinCenter + visRelY * cosCenter
-                val offX = boxW / 2f - dispW / 2f - rotVisCx
-                val offY = boxH / 2f - dispH / 2f - rotVisCy
-                val radiusDp = (widget.cornerRadiusDp.coerceIn(0f, 48f) * fit)
-                Box(
-                    modifier = Modifier
-                        .offset(offX.dp, offY.dp)
-                        .size(dispW.dp, dispH.dp)
-                        .graphicsLayer {
-                            alpha = widget.opacity.coerceIn(0.1f, 1f)
-                            rotationZ = rotDeg
-                        }
-                        .then(
-                            if (radiusDp > 0f) Modifier.clip(RoundedCornerShape(radiusDp.dp))
-                            else Modifier.clipToBounds()
-                        ),
-                    contentAlignment = Alignment.TopStart
-                ) {
+                if (showAsMask) {
+                    // Exact crop window area from MaskActivity:
+                    // - window position & size from computeCropWindowNorm on the canvas frame
+                    // - widget placed inside via computeWidgetTransform (zoom/pan/scale, never re-fit)
+                    // - pixels clipped strictly to the window
+                    // - window center placed at preview center with uniform scale `fit` (fits even when rotated)
+                    val (frameW, frameH) = widget.displayFrameSize()
+                    val bwF = baseW.toFloat()
+                    val bhF = baseH.toFloat()
+                    val winOverride = if (applyCrop) null else floatArrayOf(0f, 0f, 1f, 1f)
+                    val win = computeCropWindowNorm(widget, frameW, frameH, bwF, bhF, winOverride)
+                    val winL = win[0] * frameW
+                    val winT = win[1] * frameH
+                    val winW = (win[2] * frameW).coerceAtLeast(1f)
+                    val winH = (win[3] * frameH).coerceAtLeast(1f)
+                    val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
+                    val radCenter = Math.toRadians(rotDeg.toDouble())
+                    val cosCenter = cos(radCenter).toFloat()
+                    val sinCenter = sin(radCenter).toFloat()
+                    val absC = abs(cosCenter)
+                    val absS = abs(sinCenter)
+
+                    val maskT = computeWidgetTransform(
+                        baseW = bwF,
+                        baseH = bhF,
+                        frameW = frameW,
+                        frameH = frameH,
+                        scaleContent = widget.scaleContent,
+                        maskZoom = widget.maskZoom.coerceIn(0.5f, 3f),
+                        panXDp = widget.contentOffsetXDp,
+                        panYDp = widget.contentOffsetYDp
+                    )
+
+                    val boundW = (winW * absC + winH * absS).coerceAtLeast(1f)
+                    val boundH = (winW * absS + winH * absC).coerceAtLeast(1f)
+                    val fit = minOf(boxW / boundW, boxH / boundH).coerceIn(0.01f, 12f)
+                    val dispW = frameW * fit
+                    val dispH = frameH * fit
+
+                    // Offset of window center from frame center AFTER rotation, so the window
+                    // itself lands dead-center in the preview card at any rotation angle.
+                    val relX = (winL + winW / 2f - frameW / 2f) * fit
+                    val relY = (winT + winH / 2f - frameH / 2f) * fit
+                    val winOffX = relX * cosCenter - relY * sinCenter
+                    val winOffY = relX * sinCenter + relY * cosCenter
+                    val offX = boxW / 2f - dispW / 2f - winOffX
+                    val offY = boxH / 2f - dispH / 2f - winOffY
+                    val radiusDp = widget.cornerRadiusDp.coerceIn(0f, 48f) * fit
+
                     Box(
                         modifier = Modifier
-                            .offset((winL * fit).dp, (winT * fit).dp)
-                            .size(((winR - winL) * fit).coerceAtLeast(1f).dp, ((winB - winT) * fit).coerceAtLeast(1f).dp)
-                            .clipToBounds(),
+                            .align(Alignment.TopStart)
+                            .offset { IntOffset(offX.dp.roundToPx(), offY.dp.roundToPx()) }
+                            .size(dispW.dp, dispH.dp)
+                            .graphicsLayer {
+                                alpha = widget.opacity.coerceIn(0.1f, 1f)
+                                rotationZ = rotDeg
+                            }
+                            .then(
+                                if (radiusDp > 0f) Modifier.clip(RoundedCornerShape(radiusDp.dp))
+                                else Modifier.clipToBounds()
+                            ),
                         contentAlignment = Alignment.TopStart
                     ) {
-                        val widgetLeftInWin = maskT.translationXDp - winL
-                        val widgetTopInWin = maskT.translationYDp - winT
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset { IntOffset((winL * fit).dp.roundToPx(), (winT * fit).dp.roundToPx()) }
+                                .size((winW * fit).dp, (winH * fit).dp)
+                                .clipToBounds()
+                                .then(if (showCropOutline) Modifier.border(1.dp, OledPalette.Cyan) else Modifier),
+                            contentAlignment = Alignment.TopStart
+                        ) {
+                            val widgetLeftInWin = maskT.translationXDp - winL
+                            val widgetTopInWin = maskT.translationYDp - winT
+                            WidgetHostSurface(
+                                hostManager = hostManager,
+                                hostView = hostView,
+                                surfacePriority = WidgetHostManager.SURFACE_PRIORITY_SETUP,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .fixedTopStartSize(baseW.dp, baseH.dp)
+                                    .graphicsLayer {
+                                        transformOrigin = TransformOrigin(0f, 0f)
+                                        scaleX = if (widget.flipX) -maskT.scaleX * fit else maskT.scaleX * fit
+                                        scaleY = if (widget.flipY) -maskT.scaleY * fit else maskT.scaleY * fit
+                                        val tx = if (widget.flipX) widgetLeftInWin + bwF * maskT.scaleX else widgetLeftInWin
+                                        val ty = if (widget.flipY) widgetTopInWin + bhF * maskT.scaleY else widgetTopInWin
+                                        translationX = tx * fit * pxPerDp
+                                        translationY = ty * fit * pxPerDp
+                                    },
+                                onUpdate = styleHostView
+                            )
+                        }
+                    }
+                    if (widget.overlayText.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset { IntOffset(offX.dp.roundToPx(), offY.dp.roundToPx()) }
+                                .size(dispW.dp, dispH.dp)
+                                .graphicsLayer { rotationZ = rotDeg },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = widget.overlayText,
+                                color = Color(widget.overlayTextColorArgb),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = (widget.overlayTextSizeSp.coerceIn(8, 96) * fit).sp
+                                ),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.offset(
+                                    (widget.overlayTextOffsetX.coerceIn(-0.5f, 0.5f) * dispW).dp,
+                                    (widget.overlayTextOffsetY.coerceIn(-0.5f, 0.5f) * dispH).dp
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    // Original WIDGET mode: unstyled original widget, no crop / no rotation /
+                    // no flip / no caption, uniformly fitted and centered in the preview panel.
+                    val scale = minOf(boxW / baseW.toFloat().coerceAtLeast(1f), boxH / baseH.toFloat().coerceAtLeast(1f)).coerceAtLeast(0.01f)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         WidgetHostSurface(
                             hostManager = hostManager,
                             hostView = hostView,
+                            surfacePriority = WidgetHostManager.SURFACE_PRIORITY_SETUP,
                             modifier = Modifier
-                                .align(Alignment.TopStart)
                                 .fixedTopStartSize(baseW.dp, baseH.dp)
                                 .graphicsLayer {
-                                    transformOrigin = TransformOrigin(0f, 0f)
-                                    scaleX = if (widget.flipX) -maskT.scaleX * fit else maskT.scaleX * fit
-                                    scaleY = if (widget.flipY) -maskT.scaleY * fit else maskT.scaleY * fit
-                                    val tx = if (widget.flipX) widgetLeftInWin + bwF * maskT.scaleX else widgetLeftInWin
-                                    val ty = if (widget.flipY) widgetTopInWin + bhF * maskT.scaleY else widgetTopInWin
-                                    translationX = tx * fit * pxPerDp
-                                    translationY = ty * fit * pxPerDp
+                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                    alpha = 1f
+                                    rotationZ = 0f
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = 0f
+                                    translationY = 0f
                                 },
                             onUpdate = styleHostView
                         )
                     }
                 }
-                if (widget.overlayText.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .offset(offX.dp, offY.dp)
-                            .size(dispW.dp, dispH.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = widget.overlayText,
-                            color = Color(widget.overlayTextColorArgb),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = (widget.overlayTextSizeSp.coerceIn(8, 96) * fit).sp
-                            ),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            modifier = Modifier.offset(
-                                (widget.overlayTextOffsetX.coerceIn(-0.5f, 0.5f) * dispW).dp,
-                                (widget.overlayTextOffsetY.coerceIn(-0.5f, 0.5f) * dispH).dp
-                            )
-                        )
-                    }
-                }
-            } else {
-                // Original widget: full unstyled widget, uniformly contained & centered in the
-                // preview box regardless of how long or big the widget is.
-                val scale = minOf(boxW / cW, boxH / cH).coerceAtLeast(0.01f)
-                val offX = boxW / 2f - (cLeft + cW / 2f) * scale
-                val offY = boxH / 2f - (cTop + cH / 2f) * scale
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-                    WidgetHostSurface(
-                        hostManager = hostManager,
-                        hostView = hostView,
-                        modifier = Modifier
-                            .fixedTopStartSize(baseW.dp, baseH.dp)
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0f)
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = offX * pxPerDp
-                                translationY = offY * pxPerDp
-                            },
-                        onUpdate = styleHostView
-                    )
-                    if (showCropOutline && visCropRegion != null) {
-                        val nx = visCropRegion[0]
-                        val ny = visCropRegion[1]
-                        val nw = visCropRegion[2]
-                        val nh = visCropRegion[3]
-                        if (nw > 0.001f && nh > 0.001f) {
-                            // Kept widget region in ORIGINAL card coordinates (host drawn at offX, offY).
-                            val hl = offX + nx * baseW * scale
-                            val ht = offY + ny * baseH * scale
-                            val hw = (nw * baseW * scale).coerceAtLeast(1f)
-                            val hh = (nh * baseH * scale).coerceAtLeast(1f)
-                            val leftBound = offX
-                            val topBound = offY
-                            val rightBound = offX + baseW * scale
-                            val bottomBound = offY + baseH * scale
-                            val dim = Color.Black.copy(alpha = 0.62f)
-                            Box(Modifier.offset(leftBound.dp, topBound.dp).size((rightBound - leftBound).coerceAtLeast(0f).dp, (ht - topBound).coerceAtLeast(0f).dp).background(dim))
-                            Box(Modifier.offset(leftBound.dp, (ht + hh).coerceAtMost(bottomBound).dp).size((rightBound - leftBound).coerceAtLeast(0f).dp, (bottomBound - (ht + hh)).coerceAtLeast(0f).dp).background(dim))
-                            Box(Modifier.offset(leftBound.dp, ht.dp).size((hl - leftBound).coerceAtLeast(0f).dp, hh.dp).background(dim))
-                            Box(Modifier.offset((hl + hw).coerceAtMost(rightBound).dp, ht.dp).size((rightBound - (hl + hw)).coerceAtLeast(0f).dp, hh.dp).background(dim))
-                            Box(
-                                modifier = Modifier
-                                    .offset(hl.dp, ht.dp)
-                                    .size(hw.dp, hh.dp)
-                                    .border(1.5.dp, OledPalette.Cyan, RoundedCornerShape(4.dp))
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .offset(offX.dp, offY.dp)
-                                    .size((baseW * scale).dp, (baseH * scale).dp)
-                                    .background(Color.Black.copy(alpha = 0.7f))
-                                    .border(1.5.dp, OledPalette.Cyan, RoundedCornerShape(4.dp))
-                            )
-                        }
-                    }
-                }
             }
         }
     }
-    }
 }
-
 
 @Composable
 private fun StatusChip(text: String, color: Color) {
@@ -1443,7 +1344,7 @@ private fun WidgetPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (activeApp == null) "Choose an app" else "Widgets ï¿½ $activeApp") },
+        title = { Text(if (activeApp == null) "Choose an app" else "Widgets \u2022 $activeApp") },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
@@ -1459,7 +1360,7 @@ private fun WidgetPickerDialog(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (activeApp != null) {
-                        OutlinedButton(onClick = { selectedApp = null }) { Text("? Apps") }
+                        OutlinedButton(onClick = { selectedApp = null }) { Text("\u2190 Apps") }
                     }
                     OutlinedButton(onClick = onRefresh) { Text("Refresh") }
                 }
