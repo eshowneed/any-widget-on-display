@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.oled.widgetmask.util.DebugLog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -95,6 +96,7 @@ data class MaskPrefs(
 
 object MaskPrefsRepo {
     private val KEY_WIDGETS_JSON = stringPreferencesKey("widgets_json")
+    private val KEY_WIDGETS_BACKUP = stringPreferencesKey("widgets_json_backup")
 
     // Legacy keys (migration only)
     private val KEY_WIDGET_ID = intPreferencesKey("app_widget_id")
@@ -115,20 +117,31 @@ object MaskPrefsRepo {
     private val KEY_AUTO_SYNC_MINUTE = booleanPreferencesKey("auto_sync_every_minute")
 
     fun flow(context: Context): Flow<MaskPrefs> = context.dataStore.data.map { p ->
+        val raw = p[KEY_WIDGETS_JSON]
         val legacyId = p[KEY_WIDGET_ID] ?: -1
-        val widgets = parseWidgets(p[KEY_WIDGETS_JSON]).ifEmpty {
-            if (legacyId != -1) {
-                listOf(
-                    MaskWidget(
-                        id = legacyId.toLong(),
-                        appWidgetId = legacyId,
-                        widthDp = p[KEY_WIDTH_DP] ?: 240,
-                        heightDp = p[KEY_HEIGHT_DP] ?: 120,
-                        offsetXDp = p[KEY_OFFSET_X] ?: 0f,
-                        offsetYDp = p[KEY_OFFSET_Y] ?: 0f
+        val widgets = when {
+            isCorruptWidgetsJson(raw) -> {
+                // NEVER replace unreadable widgets_json with a default legacy widget. Serve last
+                // known-good backup in memory only, and leave raw bytes untouched for recovery.
+                val backup = parseWidgets(p[KEY_WIDGETS_BACKUP])
+                DebugLog.log("prefs", "widgets_json unreadable (len=${raw?.length}); in-memory backup count=${backup.size}, raw preserved")
+                backup
+            }
+            raw == null -> {
+                if (legacyId != -1) {
+                    listOf(
+                        MaskWidget(
+                            id = legacyId.toLong(),
+                            appWidgetId = legacyId,
+                            widthDp = p[KEY_WIDTH_DP] ?: 240,
+                            heightDp = p[KEY_HEIGHT_DP] ?: 120,
+                            offsetXDp = p[KEY_OFFSET_X] ?: 0f,
+                            offsetYDp = p[KEY_OFFSET_Y] ?: 0f
+                        )
                     )
-                )
-            } else emptyList()
+                } else emptyList()
+            }
+            else -> parseWidgets(raw)
         }
         MaskPrefs(
             widgets = widgets,
@@ -167,6 +180,7 @@ object MaskPrefsRepo {
 
     suspend fun addWidget(context: Context, appWidgetId: Int, widthDp: Int, heightDp: Int) {
         context.dataStore.edit { p ->
+            if (blockUnsafeWidgetWrite(p, "addWidget")) return@edit
             val current = currentWidgets(p)
             if (current.any { it.appWidgetId == appWidgetId }) return@edit
             val nextY = current.maxOfOrNull { it.offsetYDp + it.heightDp + 16f } ?: 0f
@@ -179,29 +193,36 @@ object MaskPrefsRepo {
                 offsetXDp = 0f,
                 offsetYDp = nextY
             )
-            p[KEY_WIDGETS_JSON] = encodeWidgets(next)
+            writeWidgetsList(p, next)
         }
     }
 
     suspend fun updateWidget(context: Context, id: Long, transform: (MaskWidget) -> MaskWidget) {
         context.dataStore.edit { p ->
+            if (blockUnsafeWidgetWrite(p, "updateWidget id=$id")) return@edit
             val current = currentWidgets(p)
-            val next = current.map { if (it.id == id) transform(it) else it }
-            p[KEY_WIDGETS_JSON] = encodeWidgets(next)
+            if (current.none { it.id == id }) return@edit
+            val next = runCatching { current.map { if (it.id == id) transform(it) else it } }.getOrElse { e ->
+                DebugLog.log("prefs", "updateWidget transform failed id=$id: ${e.message}; old data kept")
+                return@edit
+            }
+            writeWidgetsList(p, next)
         }
     }
 
     suspend fun removeWidget(context: Context, id: Long) {
         context.dataStore.edit { p ->
+            if (blockUnsafeWidgetWrite(p, "removeWidget id=$id")) return@edit
             val current = currentWidgets(p)
-            p[KEY_WIDGETS_JSON] = encodeWidgets(current.filterNot { it.id == id })
+            writeWidgetsList(p, current.filterNot { it.id == id })
         }
     }
 
     suspend fun removeWidgetByAppWidgetId(context: Context, appWidgetId: Int) {
         context.dataStore.edit { p ->
+            if (blockUnsafeWidgetWrite(p, "removeWidgetByAppWidgetId id=$appWidgetId")) return@edit
             val current = currentWidgets(p)
-            p[KEY_WIDGETS_JSON] = encodeWidgets(current.filterNot { it.appWidgetId == appWidgetId })
+            writeWidgetsList(p, current.filterNot { it.appWidgetId == appWidgetId })
         }
     }
 
@@ -236,9 +257,50 @@ object MaskPrefsRepo {
         context.dataStore.edit { it[KEY_AUTO_SYNC_MINUTE] = enabled }
     }
 
+    private fun isCorruptWidgetsJson(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return runCatching { JSONArray(raw); false }.getOrDefault(true)
+    }
+
+    /**
+     * Never overwrite a non-blank widgets_json that we could not parse (or whose non-empty
+     * array yielded zero valid widgets). Writing a fallback/empty list over it would wipe
+     * every saved widget and all of its edits permanently.
+     */
+    private fun blockUnsafeWidgetWrite(
+        p: androidx.datastore.preferences.core.Preferences,
+        op: String
+    ): Boolean {
+        val raw = p[KEY_WIDGETS_JSON] ?: return false
+        if (isCorruptWidgetsJson(raw)) {
+            DebugLog.log("prefs", "BLOCKED $op: widgets_json is not valid JSON (len=${raw.length}); preserving raw data")
+            return true
+        }
+        val arrLen = runCatching { JSONArray(raw).length() }.getOrDefault(0)
+        if (arrLen > 0 && parseWidgets(raw).isEmpty()) {
+            DebugLog.log("prefs", "BLOCKED $op: widgets_json array len=$arrLen parsed to 0 widgets; preserving raw data")
+            return true
+        }
+        return false
+    }
+
+    private fun writeWidgetsList(
+        p: androidx.datastore.preferences.core.MutablePreferences,
+        next: List<MaskWidget>
+    ) {
+        val encoded = runCatching { encodeWidgets(next) }.getOrElse { e ->
+            DebugLog.log("prefs", "encodeWidgets failed (${e.message}); aborting write, old data kept")
+            return
+        }
+        p[KEY_WIDGETS_JSON] = encoded
+        if (next.isNotEmpty()) {
+            p[KEY_WIDGETS_BACKUP] = encoded
+        }
+    }
+
     private fun currentWidgets(p: androidx.datastore.preferences.core.Preferences): List<MaskWidget> {
-        val parsed = parseWidgets(p[KEY_WIDGETS_JSON])
-        if (parsed.isNotEmpty()) return normalizeLayout(parsed)
+        val raw = p[KEY_WIDGETS_JSON]
+        if (raw != null) return normalizeLayout(parseWidgets(raw))
         val legacyId = p[KEY_WIDGET_ID] ?: -1
         return if (legacyId != -1) {
             listOf(
@@ -269,59 +331,70 @@ object MaskPrefsRepo {
         }
     }
 
+    private fun finiteFloat(o: JSONObject, key: String, default: Float): Float {
+        val d = o.optDouble(key, default.toDouble())
+        val f = if (d.isFinite()) d.toFloat() else default
+        return if (f.isFinite()) f else default
+    }
+
     private fun parseWidgets(raw: String?): List<MaskWidget> {
         if (raw.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
+        val arr = runCatching { JSONArray(raw) }.getOrElse { e ->
+            DebugLog.log("prefs", "parseWidgets JSONArray failed: ${e.message}")
+            return emptyList()
+        }
+        return buildList {
+            for (i in 0 until arr.length()) {
+                runCatching<Unit> {
+                    val o = arr.optJSONObject(i) ?: return@runCatching
                     val appWidgetId = o.optInt("appWidgetId", -1)
-                    if (appWidgetId == -1) continue
+                    if (appWidgetId == -1) return@runCatching
                     add(
                         MaskWidget(
                             id = o.optLong("id", appWidgetId.toLong()),
                             appWidgetId = appWidgetId,
                             widthDp = o.optInt("widthDp", 240).coerceIn(80, 1200),
                             heightDp = o.optInt("heightDp", 120).coerceIn(60, 1200),
-                            offsetXDp = o.optDouble("offsetXDp", 0.0).toFloat(),
-                            offsetYDp = o.optDouble("offsetYDp", 0.0).toFloat(),
-                            cropX = o.optDouble("cropX", 0.0).toFloat().coerceIn(0f, 1f),
-                            cropY = o.optDouble("cropY", 0.0).toFloat().coerceIn(0f, 1f),
-                            cropWidth = o.optDouble("cropWidth", 1.0).toFloat().coerceIn(0.02f, 1f),
-                            cropHeight = o.optDouble("cropHeight", 1.0).toFloat().coerceIn(0.02f, 1f),
-                            cropWinX = o.optDouble("cropWinX", 0.0).toFloat().coerceIn(0f, 1f),
-                            cropWinY = o.optDouble("cropWinY", 0.0).toFloat().coerceIn(0f, 1f),
-                            cropWinW = o.optDouble("cropWinW", 1.0).toFloat().coerceIn(0.01f, 1f),
-                            cropWinH = o.optDouble("cropWinH", 1.0).toFloat().coerceIn(0.01f, 1f),
-                            contentOffsetXDp = o.optDouble("contentOffsetXDp", 0.0).toFloat().coerceIn(-2000f, 2000f),
-                            contentOffsetYDp = o.optDouble("contentOffsetYDp", 0.0).toFloat().coerceIn(-2000f, 2000f),
+                            offsetXDp = finiteFloat(o, "offsetXDp", 0f).coerceIn(-2000f, 4000f),
+                            offsetYDp = finiteFloat(o, "offsetYDp", 0f).coerceIn(-2000f, 4000f),
+                            cropX = finiteFloat(o, "cropX", 0f).coerceIn(0f, 1f),
+                            cropY = finiteFloat(o, "cropY", 0f).coerceIn(0f, 1f),
+                            cropWidth = finiteFloat(o, "cropWidth", 1f).coerceIn(0.02f, 1f),
+                            cropHeight = finiteFloat(o, "cropHeight", 1f).coerceIn(0.02f, 1f),
+                            cropWinX = finiteFloat(o, "cropWinX", 0f).coerceIn(0f, 1f),
+                            cropWinY = finiteFloat(o, "cropWinY", 0f).coerceIn(0f, 1f),
+                            cropWinW = finiteFloat(o, "cropWinW", 1f).coerceIn(0.01f, 1f),
+                            cropWinH = finiteFloat(o, "cropWinH", 1f).coerceIn(0.01f, 1f),
+                            contentOffsetXDp = finiteFloat(o, "contentOffsetXDp", 0f).coerceIn(-2000f, 2000f),
+                            contentOffsetYDp = finiteFloat(o, "contentOffsetYDp", 0f).coerceIn(-2000f, 2000f),
                             cropModel = o.optInt("cropModel", 0),
                             backgroundMode = o.optInt("backgroundMode", 0).coerceIn(0, 2),
                             forceWhiteText = o.optBoolean("forceWhiteText", false),
                             visible = o.optBoolean("visible", true),
                             scaleContent = o.optBoolean("scaleContent", true),
-                            previewZoom = o.optDouble("previewZoom", 1.0).toFloat().coerceIn(0.5f, 4f),
-                            previewPanX = o.optDouble("previewPanX", 0.0).toFloat(),
-                            previewPanY = o.optDouble("previewPanY", 0.0).toFloat(),
-                            maskZoom = o.optDouble("maskZoom", 1.0).toFloat().coerceIn(0.5f, 3f),
+                            previewZoom = finiteFloat(o, "previewZoom", 1f).coerceIn(0.5f, 4f),
+                            previewPanX = finiteFloat(o, "previewPanX", 0f),
+                            previewPanY = finiteFloat(o, "previewPanY", 0f),
+                            maskZoom = finiteFloat(o, "maskZoom", 1f).coerceIn(0.5f, 3f),
                             backgroundColorArgb = if (o.has("backgroundColorArgb") && !o.isNull("backgroundColorArgb")) o.optLong("backgroundColorArgb").toInt() else null,
                             textColorArgb = if (o.has("textColorArgb") && !o.isNull("textColorArgb")) o.optLong("textColorArgb").toInt() else null,
                             overlayText = o.optString("overlayText", ""),
                             overlayTextColorArgb = o.optLong("overlayTextColorArgb", 0xFFFFFFFF).toInt(),
                             overlayTextSizeSp = o.optInt("overlayTextSizeSp", 20).coerceIn(8, 96),
-                            overlayTextOffsetX = o.optDouble("overlayTextOffsetX", 0.0).toFloat().coerceIn(-0.5f, 0.5f),
-                            overlayTextOffsetY = o.optDouble("overlayTextOffsetY", 0.0).toFloat().coerceIn(-0.5f, 0.5f),
-                            opacity = o.optDouble("opacity", 1.0).toFloat().coerceIn(0.1f, 1f),
-                            rotationDeg = o.optDouble("rotationDeg", 0.0).toFloat().coerceIn(-180f, 180f),
+                            overlayTextOffsetX = finiteFloat(o, "overlayTextOffsetX", 0f).coerceIn(-0.5f, 0.5f),
+                            overlayTextOffsetY = finiteFloat(o, "overlayTextOffsetY", 0f).coerceIn(-0.5f, 0.5f),
+                            opacity = finiteFloat(o, "opacity", 1f).coerceIn(0.1f, 1f),
+                            rotationDeg = finiteFloat(o, "rotationDeg", 0f).coerceIn(-180f, 180f),
                             flipX = o.optBoolean("flipX", false),
                             flipY = o.optBoolean("flipY", false),
-                            cornerRadiusDp = o.optDouble("cornerRadiusDp", 0.0).toFloat().coerceIn(0f, 48f)
+                            cornerRadiusDp = finiteFloat(o, "cornerRadiusDp", 0f).coerceIn(0f, 48f)
                         )
                     )
+                }.onFailure { e ->
+                    DebugLog.log("prefs", "parseWidgets item $i skipped: ${e.message}")
                 }
             }
-        }.getOrDefault(emptyList())
+        }
     }
 
     /** Public JSON helpers for persisted per-widget undo history (same schema as widgets_json). */

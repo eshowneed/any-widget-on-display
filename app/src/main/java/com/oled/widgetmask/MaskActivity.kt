@@ -159,6 +159,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -340,7 +342,6 @@ private fun MaskScreen(
     var cropDraft by remember { mutableStateOf<FloatArray?>(null) }
     var cropPanDraft by remember { mutableStateOf<FloatArray?>(null) }
     var cropSnapshot by remember { mutableStateOf<FloatArray?>(null) }
-    var cropStartZoom by remember { mutableStateOf(1f) }
     var cropStartWidget by remember { mutableStateOf<MaskWidget?>(null) }
     // 0 = Window (inside drag moves crop window), 1 = Widget (inside pans widget), 2 = Canvas.
     var cropDragTarget by remember { mutableIntStateOf(0) }
@@ -397,21 +398,25 @@ private fun MaskScreen(
     // sliders/pans/color previews never lag DataStore and Undo always snapshots exact pre-edit state.
     val knownWidgets = remember { mutableStateMapOf<Long, MaskWidget>() }
     val lastLocalWrites = remember { HashMap<Long, Pair<Long, MaskWidget>>() }
-    LaunchedEffect(widgets) {
+    val writesInFlight = remember { mutableStateMapOf<Long, Int>() }
+    val widgetWriteMutex = remember { Mutex() }
+    LaunchedEffect(widgets, writesInFlight.toMap()) {
         val now = System.currentTimeMillis()
         widgets.forEach { w ->
             val entry = lastLocalWrites[w.id]
+            val inFlight = writesInFlight[w.id] ?: 0
             when {
                 entry == null -> knownWidgets[w.id] = w
-                entry.second == w -> {
+                entry.second == w && inFlight == 0 -> {
                     lastLocalWrites.remove(w.id)
                     knownWidgets[w.id] = w
                 }
-                now - entry.first > 3000L -> {
+                inFlight == 0 && now - entry.first > 1500L -> {
+                    // All local writes finished and no write is in flight: accept DataStore truth.
                     lastLocalWrites.remove(w.id)
                     knownWidgets[w.id] = w
                 }
-                else -> Unit // Older DataStore emission than our last local write: keep optimistic state.
+                else -> Unit // Writes in flight or very recent: never overwrite optimistic state with older DataStore emissions.
             }
         }
         val validIds = widgets.map { it.id }.toSet()
@@ -424,8 +429,20 @@ private fun MaskScreen(
         val next = transform(currentWidget(widget))
         knownWidgets[widget.id] = next
         lastLocalWrites[widget.id] = System.currentTimeMillis() to next
+        val id = widget.id
+        writesInFlight[id] = (writesInFlight[id] ?: 0) + 1
         scope.launch {
-            MaskPrefsRepo.updateWidget(context, widget.id, transform)
+            try {
+                // Serialize writes strictly in UI order so an older edit can never land on disk after a newer one.
+                widgetWriteMutex.withLock {
+                    MaskPrefsRepo.updateWidget(context, id, transform)
+                }
+            } catch (t: Throwable) {
+                com.oled.widgetmask.util.DebugLog.log("mask", "writeWidget failed id=$id: ${t.message}")
+            } finally {
+                val remaining = (writesInFlight[id] ?: 1) - 1
+                if (remaining <= 0) writesInFlight.remove(id) else writesInFlight[id] = remaining
+            }
         }
     }
 
@@ -475,18 +492,18 @@ private fun MaskScreen(
         cropDraft = win.copyOf()
         cropPanDraft = floatArrayOf(px, py)
         cropSnapshot = floatArrayOf(win[0], win[1], win[2], win[3], px, py)
-        cropStartZoom = cur.maskZoom
         cropDragTarget = 0
         cropToolActive = true
     }
-    fun isCropDraftEdited(d: FloatArray?, p: FloatArray?, currentZoom: Float? = null): Boolean {
+    // True ONLY when the unapplied crop window or crop-session content-pan draft changed.
+    // Zoom, canvas position, colors, text etc. are persisted live by their own actions and
+    // are NEVER part of crop-dirty tracking (so they never trigger a crop commit or revert).
+    fun isCropDraftEdited(d: FloatArray?, p: FloatArray?): Boolean {
         val s = cropSnapshot ?: return false
-        if (d == null || d.size < 4) return false
-        val px = p?.getOrNull(0) ?: 0f
-        val py = p?.getOrNull(1) ?: 0f
-        val zoomDirty = currentZoom != null && abs(currentZoom - cropStartZoom) > 0.001f
-        return zoomDirty ||
-            abs(d[0] - s[0]) > 0.0005f ||
+        if (d == null || d.size < 4 || s.size < 6) return false
+        val px = p?.getOrNull(0) ?: s[4]
+        val py = p?.getOrNull(1) ?: s[5]
+        return abs(d[0] - s[0]) > 0.0005f ||
             abs(d[1] - s[1]) > 0.0005f ||
             abs(d[2] - s[2]) > 0.0005f ||
             abs(d[3] - s[3]) > 0.0005f ||
@@ -497,71 +514,45 @@ private fun MaskScreen(
         val cur = currentWidget(w)
         val d = cropDraft
         val p = cropPanDraft
-        if (d != null) {
+        val s0 = cropSnapshot
+        if (d != null && d.size >= 4 && s0 != null && isCropDraftEdited(d, p)) {
             val df = dragFrames[w.id]
             val fw = df?.getOrNull(2) ?: cur.displayFrameSize().first
             val fh = df?.getOrNull(3) ?: cur.displayFrameSize().second
             val (bw, bh) = hostManager.nativeSize(hostManager.getInfo(cur.appWidgetId))
             val win = computeCropWindowNorm(cur, fw, fh, bw.toFloat(), bh.toFloat(), d)
-            val px = (p?.getOrNull(0) ?: cur.contentOffsetXDp).coerceIn(-2000f, 2000f)
-            val py = (p?.getOrNull(1) ?: cur.contentOffsetYDp).coerceIn(-2000f, 2000f)
+            val px = (p?.getOrNull(0) ?: s0[4]).coerceIn(-2000f, 2000f)
+            val py = (p?.getOrNull(1) ?: s0[5]).coerceIn(-2000f, 2000f)
             val snap = cropStartWidget ?: cur
-            val s0 = cropSnapshot
-            val edited = (s0 != null && (
-                abs(d[0] - s0[0]) > 0.0005f || abs(d[1] - s0[1]) > 0.0005f ||
-                    abs(d[2] - s0[2]) > 0.0005f || abs(d[3] - s0[3]) > 0.0005f ||
-                    abs(px - s0[4]) > 0.5f || abs(py - s0[5]) > 0.5f
-                )) ||
-                abs(cur.maskZoom - cropStartZoom) > 0.001f ||
-                abs(cur.offsetXDp - snap.offsetXDp) > 0.5f || abs(cur.offsetYDp - snap.offsetYDp) > 0.5f
-            if (edited) {
-                // One single undo entry restores the entire pre-crop session (window, pan, zoom, canvas pos).
-                pushUndoSnapshot(snap)
-                writeWidget(cur) {
-                    it.copy(
-                        cropModel = 2,
-                        cropWinX = win[0],
-                        cropWinY = win[1],
-                        cropWinW = win[2],
-                        cropWinH = win[3],
-                        cropX = 0f,
-                        cropY = 0f,
-                        cropWidth = 1f,
-                        cropHeight = 1f,
-                        contentOffsetXDp = px,
-                        contentOffsetYDp = py
-                    )
-                }
+            // One undo entry for the pre-crop window/pan snapshot; non-crop fields on `it` stay untouched.
+            pushUndoSnapshot(snap)
+            writeWidget(cur) {
+                it.copy(
+                    cropModel = 2,
+                    cropWinX = win[0],
+                    cropWinY = win[1],
+                    cropWinW = win[2],
+                    cropWinH = win[3],
+                    cropX = 0f,
+                    cropY = 0f,
+                    cropWidth = 1f,
+                    cropHeight = 1f,
+                    contentOffsetXDp = px,
+                    contentOffsetYDp = py
+                )
             }
         }
         clearCropState()
     }
-    fun discardCropDraft(w: MaskWidget?, revertZoom: Boolean = false) {
-        val snap = cropStartWidget
-        if (w != null && snap != null) {
-            val cur = currentWidget(w)
-            val zoomBack = if (revertZoom) snap.maskZoom else cur.maskZoom
-            if (abs(cur.maskZoom - zoomBack) > 0.0005f ||
-                abs(cur.offsetXDp - snap.offsetXDp) > 0.5f ||
-                abs(cur.offsetYDp - snap.offsetYDp) > 0.5f
-            ) {
-                writeWidget(cur) {
-                    it.copy(maskZoom = zoomBack, offsetXDp = snap.offsetXDp, offsetYDp = snap.offsetYDp)
-                }
-            }
-            dragFrames.remove(w.id)
-        } else if (revertZoom && w != null) {
-            val cur = currentWidget(w)
-            if (abs(cur.maskZoom - cropStartZoom) > 0.001f) {
-                writeWidget(cur) { it.copy(maskZoom = cropStartZoom) }
-            }
-        }
+    // Cancel / close an unedited crop draft: LOCAL STATE ONLY. Zero DataStore writes,
+    // never reverts zoom/position/crop/style, and never clears pending dragFrames.
+    fun discardCropDraft() {
         clearCropState()
     }
 
     BackHandler {
         if (cropToolActive) {
-            discardCropDraft(visibleWidgets.firstOrNull { it.id == selectedId }, revertZoom = true)
+            discardCropDraft()
         } else {
             exitMask()
         }
@@ -788,10 +779,10 @@ private fun MaskScreen(
                                 onTap = if (editMode) {
                                     {
                                         val sw = liveVisibleWidgets.firstOrNull { it.id == selectedId }
-                                        if (cropToolActive && sw != null && isCropDraftEdited(cropDraft, cropPanDraft, sw.maskZoom)) {
+                                        if (cropToolActive && sw != null && isCropDraftEdited(cropDraft, cropPanDraft)) {
                                             commitCropDraft(sw)
                                         } else {
-                                            discardCropDraft(sw, revertZoom = true)
+                                            discardCropDraft()
                                         }
                                         selectedId = null
                                         editMode = false
@@ -875,7 +866,7 @@ private fun MaskScreen(
                     contentSize = contentW.toFloat() to contentH.toFloat(),
                     cropActive = cropToolActive,
                     cropDraft = cropDraft,
-                    cropDirty = isCropDraftEdited(cropDraft, cropPanDraft, selectedWidget.maskZoom),
+                    cropDirty = isCropDraftEdited(cropDraft, cropPanDraft),
                     cropPanDraft = cropPanDraft,
                     onCropPanChange = { px, py -> cropPanDraft = floatArrayOf(px, py) },
                     cropDragTarget = cropDragTarget,
@@ -893,10 +884,10 @@ private fun MaskScreen(
                     onStartCrop = { startCropDraft(selectedWidget) },
                     onCropDraftChange = { cropDraft = it },
                     onApplyCrop = { commitCropDraft(selectedWidget) },
-                    onDiscardCrop = { discardCropDraft(selectedWidget, revertZoom = true) },
+                    onDiscardCrop = { discardCropDraft() },
                     onClose = {
-                        if (cropToolActive && isCropDraftEdited(cropDraft, cropPanDraft, selectedWidget.maskZoom)) commitCropDraft(selectedWidget)
-                        else discardCropDraft(selectedWidget, revertZoom = true)
+                        if (cropToolActive && isCropDraftEdited(cropDraft, cropPanDraft)) commitCropDraft(selectedWidget)
+                        else discardCropDraft()
                         selectedId = null
                         editMode = false
                     }
