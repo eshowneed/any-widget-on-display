@@ -157,6 +157,10 @@ class WidgetHostManager(private val context: Context) {
         return view
     }
 
+    /** Look up the existing cached host view without creating/replacing it. */
+    @Synchronized
+    fun cachedHostView(appWidgetId: Int): AppWidgetHostView? = cachedViews[appWidgetId]
+
     fun getInfo(appWidgetId: Int): AppWidgetProviderInfo? = appWidgetManager.getAppWidgetInfo(appWidgetId)
 
     fun installedProviders(): List<AppWidgetProviderInfo> = appWidgetManager.installedProviders

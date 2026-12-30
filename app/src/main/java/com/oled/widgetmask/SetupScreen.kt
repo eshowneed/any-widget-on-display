@@ -80,6 +80,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -900,7 +901,12 @@ private fun WidgetRow(
             val (cardBw, cardBh) = hostManager.nativeSize(cardInfo)
             val cardVisCrop = run {
                 val (cardFw, cardFh) = widget.displayFrameSize()
-                val w = computeCropWindowNorm(widget, cardFw, cardFh, cardBw.toFloat(), cardBh.toFloat())
+                val cb = hostManager.cachedHostView(widget.appWidgetId)?.let { hostManager.hostContentBoundsDp(it) }
+                val w = computeCropWindowNorm(
+                    widget, cardFw, cardFh,
+                    (cb?.width() ?: cardBw.toFloat()).coerceAtLeast(1f),
+                    (cb?.height() ?: cardBh.toFloat()).coerceAtLeast(1f)
+                )
                 val isFull = w[0] < 0.005f && w[1] < 0.005f && w[2] > 0.995f && w[3] > 0.995f
                 if (isFull) null else w
             }
@@ -1037,6 +1043,20 @@ private fun WidgetPreview(
     val hostView = remember(widget.appWidgetId, info) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
     }
+    // Some providers render their real content inset inside the host view (declared min size
+    // larger than actual content, or default AppWidgetHostView padding). Use the laid-out
+    // child bounds so mask/crop math aligns to the visible content, not the host-view origin.
+    var contentBounds by remember(widget.appWidgetId, hostView) { mutableStateOf<android.graphics.RectF?>(null) }
+    DisposableEffect(hostView) {
+        val v = hostView ?: return@DisposableEffect onDispose {}
+        val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val b = hostManager.hostContentBoundsDp(v)
+            if (b != contentBounds) contentBounds = b
+        }
+        v.addOnLayoutChangeListener(listener)
+        contentBounds = hostManager.hostContentBoundsDp(v)
+        onDispose { v.removeOnLayoutChangeListener(listener) }
+    }
 
     // Apply style immediately on mode/color changes (AndroidView.update is not guaranteed
     // to run when Compose skips an unchanged modifier update, which delayed style previews).
@@ -1079,6 +1099,11 @@ private fun WidgetPreview(
             } else {
                 val boxW = maxWidth.value
                 val boxH = maxHeight.value
+                val cb = contentBounds
+                val insetLeftDp = cb?.left?.coerceAtLeast(0f) ?: 0f
+                val insetTopDp = cb?.top?.coerceAtLeast(0f) ?: 0f
+                val contentW = (cb?.width() ?: baseW.toFloat()).coerceAtLeast(1f)
+                val contentH = (cb?.height() ?: baseH.toFloat()).coerceAtLeast(1f)
                 val styleHostView: (android.appwidget.AppWidgetHostView) -> Unit = { view ->
                     if (showAsMask) {
                         hostManager.applyWidgetStyle(
@@ -1096,6 +1121,8 @@ private fun WidgetPreview(
                     view.isLongClickable = false
                     view.isFocusable = false
                     view.isFocusableInTouchMode = false
+                    val b = hostManager.hostContentBoundsDp(view)
+                    if (b != contentBounds) contentBounds = b
                 }
 
                 if (showAsMask) {
@@ -1105,10 +1132,8 @@ private fun WidgetPreview(
                     // - pixels clipped strictly to the window
                     // - window center placed at preview center with uniform scale `fit` (fits even when rotated)
                     val (frameW, frameH) = widget.displayFrameSize()
-                    val bwF = baseW.toFloat()
-                    val bhF = baseH.toFloat()
                     val winOverride = if (applyCrop) null else floatArrayOf(0f, 0f, 1f, 1f)
-                    val win = computeCropWindowNorm(widget, frameW, frameH, bwF, bhF, winOverride)
+                    val win = computeCropWindowNorm(widget, frameW, frameH, contentW, contentH, winOverride)
                     val winL = win[0] * frameW
                     val winT = win[1] * frameH
                     val winW = (win[2] * frameW).coerceAtLeast(1f)
@@ -1121,8 +1146,8 @@ private fun WidgetPreview(
                     val absS = abs(sinCenter)
 
                     val maskT = computeWidgetTransform(
-                        baseW = bwF,
-                        baseH = bhF,
+                        baseW = contentW,
+                        baseH = contentH,
                         frameW = frameW,
                         frameH = frameH,
                         scaleContent = widget.scaleContent,
@@ -1184,10 +1209,19 @@ private fun WidgetPreview(
                                         transformOrigin = TransformOrigin(0f, 0f)
                                         scaleX = if (widget.flipX) -maskT.scaleX * fit else maskT.scaleX * fit
                                         scaleY = if (widget.flipY) -maskT.scaleY * fit else maskT.scaleY * fit
-                                        val tx = if (widget.flipX) widgetLeftInWin + bwF * maskT.scaleX else widgetLeftInWin
-                                        val ty = if (widget.flipY) widgetTopInWin + bhF * maskT.scaleY else widgetTopInWin
-                                        translationX = tx * fit * pxPerDp
-                                        translationY = ty * fit * pxPerDp
+                                        // Subtract host-view content inset so the visible widget content (not the
+                                        // host-view padding/declared-min origin) aligns with the mask math.
+                                        // Under flip, the inset sits on the opposite side of the scaled host view.
+                                        translationX = (if (widget.flipX) {
+                                            widgetLeftInWin + (contentW + insetLeftDp) * maskT.scaleX
+                                        } else {
+                                            widgetLeftInWin - insetLeftDp * maskT.scaleX
+                                        }) * fit * pxPerDp
+                                        translationY = (if (widget.flipY) {
+                                            widgetTopInWin + (contentH + insetTopDp) * maskT.scaleY
+                                        } else {
+                                            widgetTopInWin - insetTopDp * maskT.scaleY
+                                        }) * fit * pxPerDp
                                     },
                                 onUpdate = styleHostView
                             )

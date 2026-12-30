@@ -1,4 +1,4 @@
-﻿plugins {
+plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 54
-        versionName = "1.40-deselect-keep-edits"
+        versionCode = 55
+        versionName = "1.41-preview-mask-align"
 
         vectorDrawables {
             useSupportLibrary = true
