@@ -865,7 +865,7 @@ private fun MaskScreen(
                     scrollYDp = with(LocalDensity.current) { scrollState.value.toDp().value },
                     isRefreshing = refreshingWidgetId == selectedWidget.id,
                     actions = actionsFor(selectedWidget),
-                    contentSize = contentW to contentH,
+                    contentSize = contentW.toFloat() to contentH.toFloat(),
                     cropActive = cropToolActive,
                     cropDraft = cropDraft,
                     cropDirty = isCropDraftEdited(cropDraft, cropPanDraft),

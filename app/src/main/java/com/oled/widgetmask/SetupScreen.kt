@@ -1235,30 +1235,6 @@ private fun WidgetPreview(
                             )
                         }
                     }
-                    if (widget.overlayText.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .offset { IntOffset(offX.dp.roundToPx(), offY.dp.roundToPx()) }
-                                .size(dispW.dp, dispH.dp)
-                                .graphicsLayer { rotationZ = rotDeg },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = widget.overlayText,
-                                color = Color(widget.overlayTextColorArgb),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = (widget.overlayTextSizeSp.coerceIn(8, 96) * fit).sp
-                                ),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                modifier = Modifier.offset(
-                                    (widget.overlayTextOffsetX.coerceIn(-0.5f, 0.5f) * dispW).dp,
-                                    (widget.overlayTextOffsetY.coerceIn(-0.5f, 0.5f) * dispH).dp
-                                )
-                            )
-                        }
-                    }
                 } else {
                     // Original WIDGET mode: unstyled original widget, no crop / no rotation /
                     // no flip / no caption, uniformly fitted and centered in the preview panel.
