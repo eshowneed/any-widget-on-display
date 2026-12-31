@@ -7,7 +7,6 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.RectF
 import android.graphics.PorterDuff
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -124,27 +123,6 @@ class WidgetHostManager(private val context: Context) {
     /** Provider's native minimum layout size in dp (used by mask and all previews). */
     fun nativeSize(info: AppWidgetProviderInfo?): Pair<Int, Int> =
         (info?.minWidth?.coerceAtLeast(120) ?: 240) to (info?.minHeight?.coerceAtLeast(80) ?: 120)
-
-    /**
-     * Bounds of the inflated RemoteViews content inside [view], in dp relative to the host
-     * view. Returns null until the child has been laid out or when it fills the whole host
-     * view (the common case), so callers can use the host's native size unchanged.
-     * Some large/wide providers declare a big minWidth but inflate a smaller wrap_content
-     * layout; using these bounds lets previews center and fit the actual visible content.
-     */
-    fun hostContentBoundsDp(view: AppWidgetHostView): RectF? {
-        val child = view.getChildAt(0) ?: return null
-        val d = view.resources.displayMetrics.density
-        if (child.width <= 0 || child.height <= 0 || view.width <= 0 || view.height <= 0 || d <= 0f) return null
-        val left = child.left / d
-        val top = child.top / d
-        val w = child.width / d
-        val h = child.height / d
-        if (left <= 1f && top <= 1f && left + w >= view.width / d - 1f && top + h >= view.height / d - 1f) {
-            return null
-        }
-        return RectF(left, top, left + w, top + h)
-    }
 
     /** One host view per appWidgetId, laid out at native size and shared by all surfaces. */
     @Synchronized

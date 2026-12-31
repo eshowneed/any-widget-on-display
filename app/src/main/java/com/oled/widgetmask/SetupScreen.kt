@@ -80,7 +80,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -901,12 +900,7 @@ private fun WidgetRow(
             val (cardBw, cardBh) = hostManager.nativeSize(cardInfo)
             val cardVisCrop = run {
                 val (cardFw, cardFh) = widget.displayFrameSize()
-                val cb = hostManager.cachedHostView(widget.appWidgetId)?.let { hostManager.hostContentBoundsDp(it) }
-                val w = computeCropWindowNorm(
-                    widget, cardFw, cardFh,
-                    (cb?.width() ?: cardBw.toFloat()).coerceAtLeast(1f),
-                    (cb?.height() ?: cardBh.toFloat()).coerceAtLeast(1f)
-                )
+                val w = computeCropWindowNorm(widget, cardFw, cardFh, cardBw.toFloat(), cardBh.toFloat())
                 val isFull = w[0] < 0.005f && w[1] < 0.005f && w[2] > 0.995f && w[3] > 0.995f
                 if (isFull) null else w
             }
@@ -1043,20 +1037,6 @@ private fun WidgetPreview(
     val hostView = remember(widget.appWidgetId, info) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
     }
-    // Some providers render their real content inset inside the host view (declared min size
-    // larger than actual content, or default AppWidgetHostView padding). Use the laid-out
-    // child bounds so mask/crop math aligns to the visible content, not the host-view origin.
-    var contentBounds by remember(widget.appWidgetId, hostView) { mutableStateOf<android.graphics.RectF?>(null) }
-    DisposableEffect(hostView) {
-        val v = hostView ?: return@DisposableEffect onDispose {}
-        val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val b = hostManager.hostContentBoundsDp(v)
-            if (b != contentBounds) contentBounds = b
-        }
-        v.addOnLayoutChangeListener(listener)
-        contentBounds = hostManager.hostContentBoundsDp(v)
-        onDispose { v.removeOnLayoutChangeListener(listener) }
-    }
 
     // Apply style immediately on mode/color changes (AndroidView.update is not guaranteed
     // to run when Compose skips an unchanged modifier update, which delayed style previews).
@@ -1099,11 +1079,6 @@ private fun WidgetPreview(
             } else {
                 val boxW = maxWidth.value
                 val boxH = maxHeight.value
-                val cb = contentBounds
-                val insetLeftDp = cb?.left?.coerceAtLeast(0f) ?: 0f
-                val insetTopDp = cb?.top?.coerceAtLeast(0f) ?: 0f
-                val contentW = (cb?.width() ?: baseW.toFloat()).coerceAtLeast(1f)
-                val contentH = (cb?.height() ?: baseH.toFloat()).coerceAtLeast(1f)
                 val styleHostView: (android.appwidget.AppWidgetHostView) -> Unit = { view ->
                     if (showAsMask) {
                         hostManager.applyWidgetStyle(
@@ -1121,23 +1096,25 @@ private fun WidgetPreview(
                     view.isLongClickable = false
                     view.isFocusable = false
                     view.isFocusableInTouchMode = false
-                    val b = hostManager.hostContentBoundsDp(view)
-                    if (b != contentBounds) contentBounds = b
                 }
 
                 if (showAsMask) {
-                    // Exact crop window area from MaskActivity:
+                    // Exact mask-view rendering:
                     // - window position & size from computeCropWindowNorm on the canvas frame
-                    // - widget placed inside via computeWidgetTransform (zoom/pan/scale, never re-fit)
+                    // - widget placed inside via computeWidgetTransform (same math as MaskActivity)
                     // - pixels clipped strictly to the window
-                    // - window center placed at preview center with uniform scale `fit` (fits even when rotated)
+                    // - for un-cropped widgets the full frame is centered (matches WIDGET mode framing)
+                    //   and style is applied; for cropped widgets the window is centered/fit.
                     val (frameW, frameH) = widget.displayFrameSize()
+                    val bwF = baseW.toFloat()
+                    val bhF = baseH.toFloat()
                     val winOverride = if (applyCrop) null else floatArrayOf(0f, 0f, 1f, 1f)
-                    val win = computeCropWindowNorm(widget, frameW, frameH, contentW, contentH, winOverride)
+                    val win = computeCropWindowNorm(widget, frameW, frameH, bwF, bhF, winOverride)
                     val winL = win[0] * frameW
                     val winT = win[1] * frameH
                     val winW = (win[2] * frameW).coerceAtLeast(1f)
                     val winH = (win[3] * frameH).coerceAtLeast(1f)
+                    val isFullCrop = win[0] < 0.005f && win[1] < 0.005f && win[2] > 0.995f && win[3] > 0.995f
                     val rotDeg = widget.rotationDeg.coerceIn(-180f, 180f)
                     val radCenter = Math.toRadians(rotDeg.toDouble())
                     val cosCenter = cos(radCenter).toFloat()
@@ -1146,8 +1123,8 @@ private fun WidgetPreview(
                     val absS = abs(sinCenter)
 
                     val maskT = computeWidgetTransform(
-                        baseW = contentW,
-                        baseH = contentH,
+                        baseW = bwF,
+                        baseH = bhF,
                         frameW = frameW,
                         frameH = frameH,
                         scaleContent = widget.scaleContent,
@@ -1162,21 +1139,37 @@ private fun WidgetPreview(
                     val dispW = frameW * fit
                     val dispH = frameH * fit
 
-                    // Offset of window center from frame center AFTER rotation, so the window
-                    // itself lands dead-center in the preview card at any rotation angle.
-                    val relX = (winL + winW / 2f - frameW / 2f) * fit
-                    val relY = (winT + winH / 2f - frameH / 2f) * fit
-                    val winOffX = relX * cosCenter - relY * sinCenter
-                    val winOffY = relX * sinCenter + relY * cosCenter
-                    val offX = boxW / 2f - dispW / 2f - winOffX
-                    val offY = boxH / 2f - dispH / 2f - winOffY
-                    val radiusDp = widget.cornerRadiusDp.coerceIn(0f, 48f) * fit
+                    val centerFrame = isFullCrop
+                    val drawFit = if (centerFrame) {
+                        val frameBoundW = (frameW * absC + frameH * absS).coerceAtLeast(1f)
+                        val frameBoundH = (frameW * absS + frameH * absC).coerceAtLeast(1f)
+                        minOf(boxW / frameBoundW, boxH / frameBoundH).coerceIn(0.01f, 12f)
+                    } else fit
+                    val drawDispW = frameW * drawFit
+                    val drawDispH = frameH * drawFit
+                    val drawOffX = if (centerFrame) {
+                        boxW / 2f - drawDispW / 2f
+                    } else {
+                        val relX = (winL + winW / 2f - frameW / 2f) * fit
+                        val relY = (winT + winH / 2f - frameH / 2f) * fit
+                        val winOffX = relX * cosCenter - relY * sinCenter
+                        boxW / 2f - dispW / 2f - winOffX
+                    }
+                    val drawOffY = if (centerFrame) {
+                        boxH / 2f - drawDispH / 2f
+                    } else {
+                        val relX = (winL + winW / 2f - frameW / 2f) * fit
+                        val relY = (winT + winH / 2f - frameH / 2f) * fit
+                        val winOffY = relX * sinCenter + relY * cosCenter
+                        boxH / 2f - dispH / 2f - winOffY
+                    }
+                    val radiusDp = widget.cornerRadiusDp.coerceIn(0f, 48f) * drawFit
 
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .offset { IntOffset(offX.dp.roundToPx(), offY.dp.roundToPx()) }
-                            .size(dispW.dp, dispH.dp)
+                            .offset { IntOffset(drawOffX.dp.roundToPx(), drawOffY.dp.roundToPx()) }
+                            .size(drawDispW.dp, drawDispH.dp)
                             .graphicsLayer {
                                 alpha = widget.opacity.coerceIn(0.1f, 1f)
                                 rotationZ = rotDeg
@@ -1190,8 +1183,8 @@ private fun WidgetPreview(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .offset { IntOffset((winL * fit).dp.roundToPx(), (winT * fit).dp.roundToPx()) }
-                                .size((winW * fit).dp, (winH * fit).dp)
+                                .offset { IntOffset((winL * drawFit).dp.roundToPx(), (winT * drawFit).dp.roundToPx()) }
+                                .size((winW * drawFit).dp, (winH * drawFit).dp)
                                 .clipToBounds()
                                 .then(if (showCropOutline) Modifier.border(1.dp, OledPalette.Cyan) else Modifier),
                             contentAlignment = Alignment.TopStart
@@ -1207,23 +1200,38 @@ private fun WidgetPreview(
                                     .fixedTopStartSize(baseW.dp, baseH.dp)
                                     .graphicsLayer {
                                         transformOrigin = TransformOrigin(0f, 0f)
-                                        scaleX = if (widget.flipX) -maskT.scaleX * fit else maskT.scaleX * fit
-                                        scaleY = if (widget.flipY) -maskT.scaleY * fit else maskT.scaleY * fit
-                                        // Subtract host-view content inset so the visible widget content (not the
-                                        // host-view padding/declared-min origin) aligns with the mask math.
-                                        // Under flip, the inset sits on the opposite side of the scaled host view.
-                                        translationX = (if (widget.flipX) {
-                                            widgetLeftInWin + (contentW + insetLeftDp) * maskT.scaleX
-                                        } else {
-                                            widgetLeftInWin - insetLeftDp * maskT.scaleX
-                                        }) * fit * pxPerDp
-                                        translationY = (if (widget.flipY) {
-                                            widgetTopInWin + (contentH + insetTopDp) * maskT.scaleY
-                                        } else {
-                                            widgetTopInWin - insetTopDp * maskT.scaleY
-                                        }) * fit * pxPerDp
+                                        scaleX = if (widget.flipX) -maskT.scaleX * drawFit else maskT.scaleX * drawFit
+                                        scaleY = if (widget.flipY) -maskT.scaleY * drawFit else maskT.scaleY * drawFit
+                                        val tx = if (widget.flipX) widgetLeftInWin + bwF * maskT.scaleX else widgetLeftInWin
+                                        val ty = if (widget.flipY) widgetTopInWin + bhF * maskT.scaleY else widgetTopInWin
+                                        translationX = tx * drawFit * pxPerDp
+                                        translationY = ty * drawFit * pxPerDp
                                     },
                                 onUpdate = styleHostView
+                            )
+                        }
+                    }
+                    if (widget.overlayText.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset { IntOffset(drawOffX.dp.roundToPx(), drawOffY.dp.roundToPx()) }
+                                .size(drawDispW.dp, drawDispH.dp)
+                                .graphicsLayer { rotationZ = rotDeg },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = widget.overlayText,
+                                color = Color(widget.overlayTextColorArgb),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = (widget.overlayTextSizeSp.coerceIn(8, 96) * drawFit).sp
+                                ),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.offset(
+                                    (widget.overlayTextOffsetX.coerceIn(-0.5f, 0.5f) * drawDispW).dp,
+                                    (widget.overlayTextOffsetY.coerceIn(-0.5f, 0.5f) * drawDispH).dp
+                                )
                             )
                         }
                     }

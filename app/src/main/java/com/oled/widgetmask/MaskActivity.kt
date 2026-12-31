@@ -96,7 +96,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -487,11 +486,7 @@ private fun MaskScreen(
         val fh = df?.getOrNull(3) ?: cur.displayFrameSize().second
         val info = hostManager.getInfo(cur.appWidgetId)
         val (bw, bh) = hostManager.nativeSize(info)
-        val hv = hostManager.cachedHostView(cur.appWidgetId)
-        val cb = hv?.let { hostManager.hostContentBoundsDp(it) }
-        val contentW = (cb?.width() ?: bw.toFloat()).coerceAtLeast(1f)
-        val contentH = (cb?.height() ?: bh.toFloat()).coerceAtLeast(1f)
-        val win = computeCropWindowNorm(cur, fw, fh, contentW, contentH)
+        val win = computeCropWindowNorm(cur, fw, fh, bw.toFloat(), bh.toFloat())
         val px = cur.contentOffsetXDp
         val py = cur.contentOffsetYDp
         cropStartWidget = cur.copy()
@@ -527,11 +522,7 @@ private fun MaskScreen(
             val fh = df?.getOrNull(3) ?: cur.displayFrameSize().second
             val info = hostManager.getInfo(cur.appWidgetId)
             val (bw, bh) = hostManager.nativeSize(info)
-            val hv = hostManager.cachedHostView(cur.appWidgetId)
-            val cb = hv?.let { hostManager.hostContentBoundsDp(it) }
-            val contentW = (cb?.width() ?: bw.toFloat()).coerceAtLeast(1f)
-            val contentH = (cb?.height() ?: bh.toFloat()).coerceAtLeast(1f)
-            val win = computeCropWindowNorm(cur, fw, fh, contentW, contentH, d)
+            val win = computeCropWindowNorm(cur, fw, fh, bw.toFloat(), bh.toFloat(), d)
             val px = (p?.getOrNull(0) ?: s0[4]).coerceIn(-2000f, 2000f)
             val py = (p?.getOrNull(1) ?: s0[5]).coerceIn(-2000f, 2000f)
             val snap = cropStartWidget ?: cur
@@ -854,26 +845,7 @@ private fun MaskScreen(
         val selectedWidget = liveVisibleWidgets.firstOrNull { it.id == selectedId }
         if (editMode && selectedWidget != null) {
             val selectedInfo = remember(selectedWidget.appWidgetId) { hostManager.getInfo(selectedWidget.appWidgetId) }
-            val selectedHostView = remember(selectedWidget.appWidgetId, refreshNonces[selectedWidget.id] ?: 0) {
-                hostManager.cachedHostView(selectedWidget.appWidgetId)
-                    ?: selectedInfo?.let { hostManager.getHostView(it, selectedWidget.appWidgetId) }
-            }
-            val (nativeW, nativeH) = hostManager.nativeSize(selectedInfo)
-            var selectedContentBounds by remember(selectedWidget.appWidgetId, selectedHostView) {
-                mutableStateOf(selectedHostView?.let { hostManager.hostContentBoundsDp(it) })
-            }
-            DisposableEffect(selectedHostView) {
-                val v = selectedHostView ?: return@DisposableEffect onDispose {}
-                val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                    val b = hostManager.hostContentBoundsDp(v)
-                    if (b != selectedContentBounds) selectedContentBounds = b
-                }
-                v.addOnLayoutChangeListener(listener)
-                selectedContentBounds = hostManager.hostContentBoundsDp(v)
-                onDispose { v.removeOnLayoutChangeListener(listener) }
-            }
-            val contentW = (selectedContentBounds?.width() ?: nativeW.toFloat()).coerceAtLeast(1f)
-            val contentH = (selectedContentBounds?.height() ?: nativeH.toFloat()).coerceAtLeast(1f)
+            val (contentW, contentH) = hostManager.nativeSize(selectedInfo)
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 MaskSelectionOverlay(
                     widget = selectedWidget,
@@ -1127,20 +1099,6 @@ private fun BoxScope.MaskWidgetItem(
     val hostView = remember(widget.appWidgetId, info, refreshNonce) {
         info?.let { hostManager.getHostView(it, widget.appWidgetId) }
     }
-    // Some providers render visible content inset inside the declared host-view bounds
-    // (default AppWidgetHostView padding / wrap_content inside a larger min size). Align
-    // mask math to the actual content bounds so preview and mask are not displaced.
-    var contentBounds by remember(widget.appWidgetId, hostView) { mutableStateOf<android.graphics.RectF?>(null) }
-    DisposableEffect(hostView) {
-        val v = hostView ?: return@DisposableEffect onDispose {}
-        val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val b = hostManager.hostContentBoundsDp(v)
-            if (b != contentBounds) contentBounds = b
-        }
-        v.addOnLayoutChangeListener(listener)
-        contentBounds = hostManager.hostContentBoundsDp(v)
-        onDispose { v.removeOnLayoutChangeListener(listener) }
-    }
 
     // Re-apply style immediately whenever color/mode changes (AndroidView.update may be skipped
     // by Compose when the modifier is unchanged, which previously delayed live color previews).
@@ -1153,8 +1111,6 @@ private fun BoxScope.MaskWidgetItem(
                 widget.backgroundColorArgb,
                 widget.textColorArgb
             )
-            val b = hostManager.hostContentBoundsDp(hostView)
-            if (b != contentBounds) contentBounds = b
         }
     }
 
@@ -1163,13 +1119,8 @@ private fun BoxScope.MaskWidgetItem(
     val yDp = frame[1]
     val frameWidthDp = frame[2]
     val frameHeightDp = frame[3]
-    val cb = contentBounds
-    val insetLeftDp = cb?.left?.coerceAtLeast(0f) ?: 0f
-    val insetTopDp = cb?.top?.coerceAtLeast(0f) ?: 0f
-    val contentW = (cb?.width() ?: baseWidth.toFloat()).coerceAtLeast(1f)
-    val contentH = (cb?.height() ?: baseHeight.toFloat()).coerceAtLeast(1f)
     val winNorm = computeCropWindowNorm(
-        widget, frameWidthDp, frameHeightDp, contentW, contentH,
+        widget, frameWidthDp, frameHeightDp, baseWidth.toFloat(), baseHeight.toFloat(),
         if (cropPreview) cropDraft else null
     )
     val winLeftDp = winNorm[0] * frameWidthDp
@@ -1191,8 +1142,8 @@ private fun BoxScope.MaskWidgetItem(
     val panX = if (cropPreview) (cropPanDraft?.getOrNull(0) ?: widget.contentOffsetXDp) else (livePanX ?: widget.contentOffsetXDp)
     val panY = if (cropPreview) (cropPanDraft?.getOrNull(1) ?: widget.contentOffsetYDp) else (livePanY ?: widget.contentOffsetYDp)
     val transform = computeWidgetTransform(
-        baseW = contentW,
-        baseH = contentH,
+        baseW = baseWidth.toFloat(),
+        baseH = baseHeight.toFloat(),
         frameW = frameWidthDp,
         frameH = frameHeightDp,
         scaleContent = widget.scaleContent,
@@ -1262,19 +1213,10 @@ private fun BoxScope.MaskWidgetItem(
                         transformOrigin = TransformOrigin(0f, 0f)
                         scaleX = if (widget.flipX) -transform.scaleX else transform.scaleX
                         scaleY = if (widget.flipY) -transform.scaleY else transform.scaleY
-                        // Subtract host-view content inset so the visible content (not the host-view
-                        // padding/declared-min origin) aligns with mask/crop math and preview.
-                        // Under flip, the inset sits on the opposite side of the scaled host view.
-                        translationX = (if (widget.flipX) {
-                            widgetLeftInClip + (contentW + insetLeftDp) * transform.scaleX
-                        } else {
-                            widgetLeftInClip - insetLeftDp * transform.scaleX
-                        }) * pxPerDp
-                        translationY = (if (widget.flipY) {
-                            widgetTopInClip + (contentH + insetTopDp) * transform.scaleY
-                        } else {
-                            widgetTopInClip - insetTopDp * transform.scaleY
-                        }) * pxPerDp
+                        val tx = if (widget.flipX) widgetLeftInClip + baseWidth * transform.scaleX else widgetLeftInClip
+                        val ty = if (widget.flipY) widgetTopInClip + baseHeight * transform.scaleY else widgetTopInClip
+                        translationX = tx * pxPerDp
+                        translationY = ty * pxPerDp
                     },
                 onUpdate = { view ->
                     hostManager.applyWidgetStyle(
@@ -1648,13 +1590,16 @@ private fun CropWindowOverlay(
                         val band = minOf(18f, curWin[2] * 0.35f, curWin[3] * 0.35f).coerceAtLeast(6f)
                         val inOuter = u >= wl0 - band && u <= wr0 + band && v >= wt0 - band && v <= wb0 + band
                         val onEdge = inOuter && (u <= wl0 + band || u >= wr0 - band || v <= wt0 + band || v >= wb0 - band)
-                        if (onEdge) return 10
 
                         val insideInterior = u > wl0 && u < wr0 && v > wt0 && v < wb0
                         return when (latestTarget) {
-                            1 -> 11 // Widget pan chip
+                            1 -> 11 // Widget pan chip: always pan widget (corners already handled above)
                             2 -> 12 // Canvas move chip
-                            else -> if (insideInterior) 10 else 11 // Window chip: inside moves window, outside pans widget
+                            else -> when {
+                                onEdge -> 10
+                                insideInterior -> 10 // Window mode: inside moves crop window
+                                else -> 11 // Window mode: outside pans widget
+                            }
                         }
                     }
 
