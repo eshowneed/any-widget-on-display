@@ -1571,7 +1571,8 @@ private fun CropWindowOverlay(
                     )
 
                     fun hitMode(): Int {
-                        // 1) Exact rotated corner points FIRST (34dp radius, nearest wins).
+                        // 1) Exact rotated corner points FIRST (screen space). Corners always win so a
+                        // near-miss can't be swallowed by the edge band (which would move the whole window).
                         var bestIdx = 0
                         var bestD = Float.MAX_VALUE
                         for (i in 0 until 4) {
@@ -1580,14 +1581,15 @@ private fun CropWindowOverlay(
                             val d = dx * dx + dy * dy
                             if (d < bestD) { bestD = d; bestIdx = i }
                         }
-                        if (bestD <= 34f * 34f) return 2 + bestIdx
+                        val cornerRadius = 52f
+                        if (bestD <= cornerRadius * cornerRadius) return 2 + bestIdx
 
                         // Convert touch into canvas-local unrotated coords for edge/interior test.
                         val ddx = startVx - frameCx
                         val ddy = startVy - frameCy
                         val u = cW / 2f + ddx * cos0 + ddy * sin0
                         val v = cH / 2f - ddx * sin0 + ddy * cos0
-                        val band = minOf(18f, curWin[2] * 0.35f, curWin[3] * 0.35f).coerceAtLeast(6f)
+                        val band = minOf(20f, curWin[2] * 0.35f, curWin[3] * 0.35f).coerceAtLeast(8f)
                         val inOuter = u >= wl0 - band && u <= wr0 + band && v >= wt0 - band && v <= wb0 + band
                         val onEdge = inOuter && (u <= wl0 + band || u >= wr0 - band || v <= wt0 + band || v >= wb0 - band)
 
@@ -1596,9 +1598,10 @@ private fun CropWindowOverlay(
                             1 -> 11 // Widget pan chip: always pan widget (corners already handled above)
                             2 -> 12 // Canvas move chip
                             else -> when {
-                                onEdge -> 10
-                                insideInterior -> 10 // Window mode: inside moves crop window
-                                else -> 11 // Window mode: outside pans widget
+                                // Window mode (default): corners resize, edge/interior moves window.
+                                // Outside the window never pans the widget (no accidental content moves).
+                                onEdge || insideInterior -> 10
+                                else -> 0
                             }
                         }
                     }
@@ -1606,97 +1609,103 @@ private fun CropWindowOverlay(
                     var mode = hitMode()
                     val minW = minOf(14f, cW * 0.5f).coerceAtLeast(4f)
                     val minH = minOf(14f, cH * 0.5f).coerceAtLeast(4f)
-                    var panAccX = 0f
-                    var panAccY = 0f
-                    var frameAccX = 0f
-                    var frameAccY = 0f
+                    val startWin = floatArrayOf(curWin[0], curWin[1], curWin[2], curWin[3])
+                    var panStartX = curPanX
+                    var panStartY = curPanY
                     var movedCanvas = false
                     var movedWindow = false
                     var movedPan = false
-                    var totalScreenMove = 0f
                     var slopPassed = false
-                    val touchSlopDp = 4f
+                    val touchSlopDp = 2f
                     val df0 = latestDragFrame
                     val frameStartX = df0?.get(0) ?: latestWidget.offsetXDp
                     val frameStartY = df0?.get(1) ?: latestWidget.offsetYDp
                     val frameW0 = df0?.get(2) ?: cW
                     val frameH0 = df0?.get(3) ?: cH
+                    var lastPrimaryPos = down.position
+                    var panPointerId = down.id
                     if (mode == 12) latestOnDragActiveChange(true)
-
-                    val prevMap = mutableMapOf<PointerId, Offset>()
-                    prevMap[down.id] = down.position
 
                     while (true) {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
+
+                        // 2-finger pan: allow only when not resizing a corner or moving the canvas frame.
+                        // Never hijack an active corner/canvas drag; for window/no-op modes, anchor pan
+                        // from the current finger position so switching does not jump the widget.
                         if (pressed.size >= 2 && mode != 11) {
-                            // Two fingers anywhere switch to widget pan (canvas move still commits below).
+                            if (mode in 2..5 || mode == 12) {
+                                for (ch in pressed) if (ch.positionChanged()) ch.consume()
+                                continue
+                            }
+                            val p = pressed.firstOrNull { it.id == down.id } ?: pressed.first()
                             mode = 11
+                            panPointerId = p.id
+                            lastPrimaryPos = p.position
+                            panStartX = curPanX
+                            panStartY = curPanY
                             latestOnDragActiveChange(false)
                         }
 
-                        var sumDxPx = 0f
-                        var sumDyPx = 0f
-                        var cnt = 0
-                        val nextMap = mutableMapOf<PointerId, Offset>()
-                        for (ch in pressed) {
-                            nextMap[ch.id] = ch.position
-                            val prev = prevMap[ch.id]
-                            if (prev != null) {
-                                sumDxPx += (ch.position.x - prev.x)
-                                sumDyPx += (ch.position.y - prev.y)
-                                cnt++
+                        // Use primary pointer total delta from down for stable resize/move.
+                        val primary = pressed.firstOrNull { it.id == down.id } ?: pressed.first()
+                        val totalDxScreen = (primary.position.x - down.position.x) / pxPerDp
+                        val totalDyScreen = (primary.position.y - down.position.y) / pxPerDp
+                        if (!totalDxScreen.isFinite() || !totalDyScreen.isFinite()) continue
+                        if (!slopPassed) {
+                            val mdx = (primary.position.x - down.position.x) / pxPerDp
+                            val mdy = (primary.position.y - down.position.y) / pxPerDp
+                            if (mdx * mdx + mdy * mdy < touchSlopDp * touchSlopDp) {
+                                for (ch in pressed) if (ch.positionChanged()) ch.consume()
+                                continue
                             }
-                            if (ch.positionChanged()) ch.consume()
+                            slopPassed = true
                         }
-                        prevMap.clear()
-                        prevMap.putAll(nextMap)
-                        if (cnt == 0) continue
 
-                        val dxScreen = (sumDxPx / cnt) / pxPerDp
-                        val dyScreen = (sumDyPx / cnt) / pxPerDp
-                        if (!dxScreen.isFinite() || !dyScreen.isFinite()) continue
-                        totalScreenMove += abs(dxScreen) + abs(dyScreen)
-                        // Before touch slop is crossed, don't alter drafts (taps on knobs never dirty crop).
-                        val applyNow = if (slopPassed) true else if (totalScreenMove >= touchSlopDp) { slopPassed = true; true } else false
-                        if (!applyNow) continue
+                        // Pan uses incremental deltas (safe for mid-gesture 2-finger activation).
+                        val panPrimary = pressed.firstOrNull { it.id == panPointerId } ?: primary
+                        val panDxScreen = (panPrimary.position.x - lastPrimaryPos.x) / pxPerDp
+                        val panDyScreen = (panPrimary.position.y - lastPrimaryPos.y) / pxPerDp
+                        lastPrimaryPos = panPrimary.position
+                        for (ch in pressed) if (ch.positionChanged()) ch.consume()
 
-                        // Screen delta -> canvas-local unrotated delta (for widget pan & window resize/move).
-                        val ldx = dxScreen * cos0 + dyScreen * sin0
-                        val ldy = -dxScreen * sin0 + dyScreen * cos0
+                        val tldx = totalDxScreen * cos0 + totalDyScreen * sin0
+                        val tldy = -totalDxScreen * sin0 + totalDyScreen * cos0
+                        val pldx = panDxScreen * cos0 + panDyScreen * sin0
+                        val pldy = -panDxScreen * sin0 + panDyScreen * cos0
 
                         when (mode) {
                             10 -> {
-                                val nx = (curWin[0] + ldx).coerceIn(0f, (cW - curWin[2]).coerceAtLeast(0f))
-                                val ny = (curWin[1] + ldy).coerceIn(0f, (cH - curWin[3]).coerceAtLeast(0f))
-                                curWin = floatArrayOf(nx, ny, curWin[2], curWin[3])
+                                val nx = (startWin[0] + tldx).coerceIn(0f, (cW - startWin[2]).coerceAtLeast(0f))
+                                val ny = (startWin[1] + tldy).coerceIn(0f, (cH - startWin[3]).coerceAtLeast(0f))
+                                curWin = floatArrayOf(nx, ny, startWin[2], startWin[3])
                                 movedWindow = true
-                                latestOnDraftChange(floatArrayOf(nx / cW, ny / cH, curWin[2] / cW, curWin[3] / cH))
+                                latestOnDraftChange(floatArrayOf(nx / cW, ny / cH, startWin[2] / cW, startWin[3] / cH))
                             }
                             in 2..5 -> {
                                 val k = mode - 2
-                                val l = curWin[0]; val t = curWin[1]
-                                val r = l + curWin[2]; val b = t + curWin[3]
+                                val l = startWin[0]; val t = startWin[1]
+                                val r = l + startWin[2]; val b = t + startWin[3]
                                 val next = when (k) {
                                     0 -> {
-                                        val nl = (l + ldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
-                                        val nt = (t + ldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
+                                        val nl = (l + tldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
+                                        val nt = (t + tldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
                                         floatArrayOf(nl, nt, (r - nl).coerceAtLeast(minW), (b - nt).coerceAtLeast(minH))
                                     }
                                     1 -> {
-                                        val nr = (r + ldx).coerceIn((l + minW).coerceAtMost(cW), cW)
-                                        val nt = (t + ldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
+                                        val nr = (r + tldx).coerceIn((l + minW).coerceAtMost(cW), cW)
+                                        val nt = (t + tldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
                                         floatArrayOf(l, nt, (nr - l).coerceAtLeast(minW), (b - nt).coerceAtLeast(minH))
                                     }
                                     2 -> {
-                                        val nl = (l + ldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
-                                        val nb = (b + ldy).coerceIn((t + minH).coerceAtMost(cH), cH)
+                                        val nl = (l + tldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
+                                        val nb = (b + tldy).coerceIn((t + minH).coerceAtMost(cH), cH)
                                         floatArrayOf(nl, t, (r - nl).coerceAtLeast(minW), (nb - t).coerceAtLeast(minH))
                                     }
                                     else -> {
-                                        val nr = (r + ldx).coerceIn((l + minW).coerceAtMost(cW), cW)
-                                        val nb = (b + ldy).coerceIn((t + minH).coerceAtMost(cH), cH)
+                                        val nr = (r + tldx).coerceIn((l + minW).coerceAtMost(cW), cW)
+                                        val nb = (b + tldy).coerceIn((t + minH).coerceAtMost(cH), cH)
                                         floatArrayOf(l, t, (nr - l).coerceAtLeast(minW), (nb - t).coerceAtLeast(minH))
                                     }
                                 }
@@ -1712,31 +1721,31 @@ private fun CropWindowOverlay(
                                 )
                             }
                             12 -> {
-                                frameAccX += dxScreen
-                                frameAccY += dyScreen
-                                val nx = (frameStartX + frameAccX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
-                                val ny = (frameStartY + frameAccY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                val nx = (frameStartX + totalDxScreen).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                                val ny = (frameStartY + totalDyScreen).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                                 movedCanvas = true
                                 latestOnDragFrameChange(floatArrayOf(nx, ny, frameW0, frameH0))
                             }
-                            else -> {
-                                // 11 = Widget pan (also 2-finger pan anywhere).
-                                curPanX = (curPanX + ldx).coerceIn(-2000f, 2000f)
-                                curPanY = (curPanY + ldy).coerceIn(-2000f, 2000f)
-                                panAccX += ldx
-                                panAccY += ldy
+                            11 -> {
+                                // Widget pan (explicit Widget target, or 2-finger pan outside corner/canvas drag).
+                                curPanX = (curPanX + pldx).coerceIn(-2000f, 2000f)
+                                curPanY = (curPanY + pldy).coerceIn(-2000f, 2000f)
                                 movedPan = true
                                 latestOnPanChange(curPanX, curPanY)
+                            }
+                            else -> {
+                                // Default Window mode outside the window: do nothing (never pan widget).
                             }
                         }
                     }
 
-                    if (movedCanvas && (abs(frameAccX) > 0.5f || abs(frameAccY) > 0.5f)) {
-                        // Non-undo commit: canvas pos is part of the crop session snapshot (cropStartWidget).
-                        latestActions.onMoveNoUndo(
-                            (frameStartX + frameAccX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP),
-                            (frameStartY + frameAccY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
-                        )
+                    if (movedCanvas) {
+                        val nx = (latestDragFrame?.get(0) ?: frameStartX).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                        val ny = (latestDragFrame?.get(1) ?: frameStartY).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
+                        if (abs(nx - frameStartX) > 0.5f || abs(ny - frameStartY) > 0.5f) {
+                            // Non-undo commit: canvas pos is part of the crop session snapshot (cropStartWidget).
+                            latestActions.onMoveNoUndo(nx, ny)
+                        }
                     }
                     latestOnDragActiveChange(false)
                 }
