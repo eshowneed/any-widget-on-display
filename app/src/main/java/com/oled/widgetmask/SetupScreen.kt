@@ -1238,8 +1238,12 @@ private fun WidgetPreview(
                 } else {
                     // Original WIDGET mode: unstyled original widget, no crop / no rotation /
                     // no flip / no caption, uniformly fitted and centered in the preview panel.
-                    val scale = minOf(boxW / baseW.toFloat().coerceAtLeast(1f), boxH / baseH.toFloat().coerceAtLeast(1f)).coerceAtLeast(0.01f)
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val bwF = baseW.toFloat().coerceAtLeast(1f)
+                    val bhF = baseH.toFloat().coerceAtLeast(1f)
+                    val scale = minOf(boxW / bwF, boxH / bhF).coerceAtLeast(0.01f)
+                    val offsetX = (boxW - bwF * scale) / 2f
+                    val offsetY = (boxH - bhF * scale) / 2f
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
                         WidgetHostSurface(
                             hostManager = hostManager,
                             hostView = hostView,
@@ -1247,13 +1251,13 @@ private fun WidgetPreview(
                             modifier = Modifier
                                 .fixedTopStartSize(baseW.dp, baseH.dp)
                                 .graphicsLayer {
-                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                    transformOrigin = TransformOrigin(0f, 0f)
                                     alpha = 1f
                                     rotationZ = 0f
                                     scaleX = scale
                                     scaleY = scale
-                                    translationX = 0f
-                                    translationY = 0f
+                                    translationX = offsetX * pxPerDp
+                                    translationY = offsetY * pxPerDp
                                 },
                             onUpdate = styleHostView
                         )

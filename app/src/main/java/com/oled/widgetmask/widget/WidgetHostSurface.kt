@@ -22,12 +22,23 @@ import androidx.compose.ui.viewinterop.AndroidView
  * child inside smaller parent bounds and silently shifts TransformOrigin(0, 0), this
  * keeps crop clipping and preview transforms pixel-exact at every window/box size.
  */
-fun Modifier.fixedTopStartSize(width: Dp, height: Dp): Modifier = this.layout { measurable, _ ->
+fun Modifier.fixedTopStartSize(width: Dp, height: Dp): Modifier = this.layout { measurable, constraints ->
     val wPx = width.roundToPx().coerceAtLeast(1)
     val hPx = height.roundToPx().coerceAtLeast(1)
     val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
-    // Report the exact requested size (ignoring parent min/max constraints) and place at (0, 0).
-    layout(wPx, hPx) {
+    // Report a size inside parent constraints so Compose never injects a centering
+    // apparentToRealOffset, while keeping the child measured/drawn at exact (wPx, hPx) from (0, 0).
+    val reportedW = if (constraints.hasBoundedWidth) {
+        wPx.coerceIn(constraints.minWidth, constraints.maxWidth)
+    } else {
+        wPx.coerceAtLeast(constraints.minWidth)
+    }
+    val reportedH = if (constraints.hasBoundedHeight) {
+        hPx.coerceIn(constraints.minHeight, constraints.maxHeight)
+    } else {
+        hPx.coerceAtLeast(constraints.minHeight)
+    }
+    layout(reportedW, reportedH) {
         placeable.place(0, 0)
     }
 }

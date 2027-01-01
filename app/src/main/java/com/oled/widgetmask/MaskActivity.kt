@@ -116,6 +116,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -1572,7 +1573,8 @@ private fun CropWindowOverlay(
 
                     fun hitMode(): Int {
                         // 1) Exact rotated corner points FIRST (screen space). Corners always win so a
-                        // near-miss can't be swallowed by the edge band (which would move the whole window).
+                        // near-miss can't be swallowed by the edge band. Scale radius down on tiny windows
+                        // so all 4 corners and 4 edge handles stay distinct.
                         var bestIdx = 0
                         var bestD = Float.MAX_VALUE
                         for (i in 0 until 4) {
@@ -1581,7 +1583,8 @@ private fun CropWindowOverlay(
                             val d = dx * dx + dy * dy
                             if (d < bestD) { bestD = d; bestIdx = i }
                         }
-                        val cornerRadius = 52f
+                        val minWinSide = minOf(curWin[2], curWin[3])
+                        val cornerRadius = minOf(42f, (minWinSide * 0.45f).coerceAtLeast(18f))
                         if (bestD <= cornerRadius * cornerRadius) return 2 + bestIdx
 
                         // Convert touch into canvas-local unrotated coords for edge/interior test.
@@ -1589,18 +1592,33 @@ private fun CropWindowOverlay(
                         val ddy = startVy - frameCy
                         val u = cW / 2f + ddx * cos0 + ddy * sin0
                         val v = cH / 2f - ddx * sin0 + ddy * cos0
-                        val band = minOf(20f, curWin[2] * 0.35f, curWin[3] * 0.35f).coerceAtLeast(8f)
+                        val band = minOf(18f, curWin[2] * 0.25f, curWin[3] * 0.25f).coerceAtLeast(6f)
                         val inOuter = u >= wl0 - band && u <= wr0 + band && v >= wt0 - band && v <= wb0 + band
-                        val onEdge = inOuter && (u <= wl0 + band || u >= wr0 - band || v <= wt0 + band || v >= wb0 - band)
-
+                        val onLeft = inOuter && u <= wl0 + band
+                        val onRight = inOuter && u >= wr0 - band
+                        val onTop = inOuter && v <= wt0 + band
+                        val onBottom = inOuter && v >= wb0 - band
+                        val onEdge = onLeft || onRight || onTop || onBottom
                         val insideInterior = u > wl0 && u < wr0 && v > wt0 && v < wb0
+
+                        fun edgeMode(): Int {
+                            // Nearest edge wins when near a side midpoint or border band.
+                            val candidates = mutableListOf<Pair<Int, Float>>()
+                            if (onLeft) candidates.add(6 to abs(u - wl0))
+                            if (onRight) candidates.add(7 to abs(u - wr0))
+                            if (onTop) candidates.add(8 to abs(v - wt0))
+                            if (onBottom) candidates.add(9 to abs(v - wb0))
+                            return candidates.minByOrNull { it.second }?.first ?: 10
+                        }
+
                         return when (latestTarget) {
                             1 -> 11 // Widget pan chip: always pan widget (corners already handled above)
                             2 -> 12 // Canvas move chip
                             else -> when {
-                                // Window mode (default): corners resize, edge/interior moves window.
-                                // Outside the window never pans the widget (no accidental content moves).
-                                onEdge || insideInterior -> 10
+                                // Window mode (default): corners resize both axes, edges resize that side,
+                                // interior moves the whole window. Outside never pans the widget.
+                                onEdge -> edgeMode()
+                                insideInterior -> 10
                                 else -> 0
                             }
                         }
@@ -1635,7 +1653,7 @@ private fun CropWindowOverlay(
                         // Never hijack an active corner/canvas drag; for window/no-op modes, anchor pan
                         // from the current finger position so switching does not jump the widget.
                         if (pressed.size >= 2 && mode != 11) {
-                            if (mode in 2..5 || mode == 12) {
+                            if (mode in 2..9 || mode == 12) {
                                 for (ch in pressed) if (ch.positionChanged()) ch.consume()
                                 continue
                             }
@@ -1720,6 +1738,39 @@ private fun CropWindowOverlay(
                                     )
                                 )
                             }
+                            in 6..9 -> {
+                                // Single-edge resize (6=Left, 7=Right, 8=Top, 9=Bottom); opposite edge pinned.
+                                val l = startWin[0]; val t = startWin[1]
+                                val r = l + startWin[2]; val b = t + startWin[3]
+                                val next = when (mode) {
+                                    6 -> {
+                                        val nl = (l + tldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
+                                        floatArrayOf(nl, t, (r - nl).coerceAtLeast(minW), b - t)
+                                    }
+                                    7 -> {
+                                        val nr = (r + tldx).coerceIn((l + minW).coerceAtMost(cW), cW)
+                                        floatArrayOf(l, t, (nr - l).coerceAtLeast(minW), b - t)
+                                    }
+                                    8 -> {
+                                        val nt = (t + tldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
+                                        floatArrayOf(l, nt, r - l, (b - nt).coerceAtLeast(minH))
+                                    }
+                                    else -> {
+                                        val nb = (b + tldy).coerceIn((t + minH).coerceAtMost(cH), cH)
+                                        floatArrayOf(l, t, r - l, (nb - t).coerceAtLeast(minH))
+                                    }
+                                }
+                                curWin = next
+                                movedWindow = true
+                                latestOnDraftChange(
+                                    floatArrayOf(
+                                        (next[0] / cW).coerceIn(0f, 1f),
+                                        (next[1] / cH).coerceIn(0f, 1f),
+                                        (next[2] / cW).coerceIn(0f, 1f),
+                                        (next[3] / cH).coerceIn(0f, 1f)
+                                    )
+                                )
+                            }
                             12 -> {
                                 val nx = (frameStartX + totalDxScreen).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
                                 val ny = (frameStartY + totalDyScreen).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
@@ -1775,7 +1826,37 @@ private fun CropWindowOverlay(
             drawRect(Color.Black.copy(alpha = 0.75f), Offset(l, t), Size(r - l, b - t), style = Stroke(width = 6.dp.toPx()))
             drawRect(cyan, Offset(l, t), Size(r - l, b - t), style = Stroke(width = 2.4.dp.toPx()))
 
-            // Large high-contrast grab knobs at the exact window corners (match 34dp screen hit zones).
+            // Edge midpoint pill handles (top, bottom, left, right) matching corner styling.
+            val midX = (l + r) / 2f
+            val midY = (t + b) / 2f
+            val hPillW = minOf(28.dp.toPx(), (r - l) * 0.35f).coerceAtLeast(8.dp.toPx())
+            val vPillH = minOf(28.dp.toPx(), (b - t) * 0.35f).coerceAtLeast(8.dp.toPx())
+            val pillThick = 6.dp.toPx()
+            val edgeOutline = 2.dp.toPx()
+            val edgePills = listOf(
+                Offset(midX - hPillW / 2f, t - pillThick / 2f) to Size(hPillW, pillThick),
+                Offset(midX - hPillW / 2f, b - pillThick / 2f) to Size(hPillW, pillThick),
+                Offset(l - pillThick / 2f, midY - vPillH / 2f) to Size(pillThick, vPillH),
+                Offset(r - pillThick / 2f, midY - vPillH / 2f) to Size(pillThick, vPillH)
+            )
+            edgePills.forEach { (pos, sz) ->
+                val cr = CornerRadius(pillThick, pillThick)
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.88f),
+                    topLeft = Offset(pos.x - edgeOutline, pos.y - edgeOutline),
+                    size = Size(sz.width + edgeOutline * 2f, sz.height + edgeOutline * 2f),
+                    cornerRadius = cr
+                )
+                drawRoundRect(color = cyan, topLeft = pos, size = sz, cornerRadius = cr)
+                drawRoundRect(
+                    color = activeGreen,
+                    topLeft = Offset(pos.x + 1.5.dp.toPx(), pos.y + 1.5.dp.toPx()),
+                    size = Size((sz.width - 3.dp.toPx()).coerceAtLeast(1f), (sz.height - 3.dp.toPx()).coerceAtLeast(1f)),
+                    cornerRadius = cr
+                )
+            }
+
+            // Large high-contrast grab knobs at the exact window corners.
             val arm = minOf(20.dp.toPx(), (r - l) * 0.4f, (b - t) * 0.4f).coerceAtLeast(4.dp.toPx())
             val knobOuter = 13.dp.toPx()
             val corners = listOf(
