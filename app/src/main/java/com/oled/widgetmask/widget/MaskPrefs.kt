@@ -23,7 +23,8 @@ data class MaskWidget(
     val heightDp: Int = 120,
     val offsetXDp: Float = 0f,
     val offsetYDp: Float = 0f,
-    // Legacy normalized crop rectangle inside widget content (used when cropModel < 2).
+    // Widget-picture-space crop rectangle (normalized over the widget's base size).
+    // Used by cropModel == 3 (hiding follows widget pan/zoom) and legacy cropModel < 2.
     // For cropModel == 2 these stay full (0,0,1,1); rendering uses cropWin* instead.
     val cropX: Float = 0f,
     val cropY: Float = 0f,
@@ -40,8 +41,9 @@ data class MaskWidget(
     val contentOffsetXDp: Float = 0f,
     val contentOffsetYDp: Float = 0f,
     // 0 = legacy cropX/cropY/cropWidth/cropHeight (converted to hide-only window at render);
-    // 2 = canvas-space cropWin* window model. New in-memory instances default to 2;
-    // parseWidgets explicitly uses 0 when the JSON key is absent (old saves).
+    // 2 = canvas-space cropWin* window model;
+    // 3 = widget-picture-space cropX/Y/Width/Height model (window follows widget pan/zoom).
+    // New in-memory instances default to 2; parseWidgets explicitly uses 0 when the JSON key is absent (old saves).
     val cropModel: Int = 2,
     // Best-effort styling overrides applied to the widget's view tree.
     // 0 = keep widget's own background, 1 = transparent, 2 = force black (most reliable on OLED).

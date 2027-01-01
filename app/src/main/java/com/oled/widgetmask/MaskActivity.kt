@@ -149,9 +149,11 @@ import com.oled.widgetmask.widget.WidgetTransform
 import com.oled.widgetmask.widget.computeCropWindowDp
 import com.oled.widgetmask.widget.computeCropWindowNorm
 import com.oled.widgetmask.widget.computeWidgetTransform
+import com.oled.widgetmask.widget.currentWidgetCropNorm
 import com.oled.widgetmask.widget.displayFrameBounds
 import com.oled.widgetmask.widget.displayFrameSize
 import com.oled.widgetmask.widget.fixedTopStartSize
+import com.oled.widgetmask.widget.widgetCropToCanvasNorm
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -336,7 +338,9 @@ private fun MaskScreen(
     var editMode by remember { mutableStateOf(false) }
     var showToolHelp by remember { mutableStateOf(false) }
     var pendingRemoveId by remember { mutableStateOf<Long?>(null) }
-    // Window crop tool: cropDraft = normalized [x, y, w, h] window on the CANVAS frame.
+    // Window crop tool: cropDraft = normalized [x, y, w, h] on the WIDGET PICTURE (base size).
+    // The visible/hidden window on the canvas is derived from this through the widget's current
+    // transform, so panning or zooming the widget moves the crop edge with the text.
     // cropPanDraft = [panX, panY] of the widget inside the canvas (canvas dp). Drafts are
     // local-only until Apply, so Cancel restores exact pre-crop pixels with zero writes.
     var cropToolActive by remember { mutableStateOf(false) }
@@ -487,13 +491,25 @@ private fun MaskScreen(
         val fh = df?.getOrNull(3) ?: cur.displayFrameSize().second
         val info = hostManager.getInfo(cur.appWidgetId)
         val (bw, bh) = hostManager.nativeSize(info)
-        val win = computeCropWindowNorm(cur, fw, fh, bw.toFloat(), bh.toFloat())
+        val uc = currentWidgetCropNorm(cur, fw, fh, bw.toFloat(), bh.toFloat())
         val px = cur.contentOffsetXDp
         val py = cur.contentOffsetYDp
+        // One-time lossless migration from older canvas-space crops: keep the exact same
+        // visible pixels at current pan/zoom, but store in widget-picture space so hiding
+        // follows the widget from now on (mask, overlay, and card previews stay in sync).
+        if (cur.cropModel != 3) {
+            writeWidget(cur) {
+                it.copy(
+                    cropModel = 3,
+                    cropX = uc[0], cropY = uc[1], cropWidth = uc[2], cropHeight = uc[3],
+                    cropWinX = 0f, cropWinY = 0f, cropWinW = 1f, cropWinH = 1f
+                )
+            }
+        }
         cropStartWidget = cur.copy()
-        cropDraft = win.copyOf()
+        cropDraft = uc.copyOf()
         cropPanDraft = floatArrayOf(px, py)
-        cropSnapshot = floatArrayOf(win[0], win[1], win[2], win[3], px, py)
+        cropSnapshot = floatArrayOf(uc[0], uc[1], uc[2], uc[3], px, py)
         cropDragTarget = 0
         cropToolActive = true
     }
@@ -518,12 +534,6 @@ private fun MaskScreen(
         val p = cropPanDraft
         val s0 = cropSnapshot
         if (d != null && d.size >= 4 && s0 != null && isCropDraftEdited(d, p)) {
-            val df = dragFrames[w.id]
-            val fw = df?.getOrNull(2) ?: cur.displayFrameSize().first
-            val fh = df?.getOrNull(3) ?: cur.displayFrameSize().second
-            val info = hostManager.getInfo(cur.appWidgetId)
-            val (bw, bh) = hostManager.nativeSize(info)
-            val win = computeCropWindowNorm(cur, fw, fh, bw.toFloat(), bh.toFloat(), d)
             val px = (p?.getOrNull(0) ?: s0[4]).coerceIn(-2000f, 2000f)
             val py = (p?.getOrNull(1) ?: s0[5]).coerceIn(-2000f, 2000f)
             val snap = cropStartWidget ?: cur
@@ -531,15 +541,15 @@ private fun MaskScreen(
             pushUndoSnapshot(snap)
             writeWidget(cur) {
                 it.copy(
-                    cropModel = 2,
-                    cropWinX = win[0],
-                    cropWinY = win[1],
-                    cropWinW = win[2],
-                    cropWinH = win[3],
-                    cropX = 0f,
-                    cropY = 0f,
-                    cropWidth = 1f,
-                    cropHeight = 1f,
+                    cropModel = 3,
+                    cropX = d[0].coerceIn(0f, 1f),
+                    cropY = d[1].coerceIn(0f, 1f),
+                    cropWidth = d[2].coerceIn(0.001f, 1f),
+                    cropHeight = d[3].coerceIn(0.001f, 1f),
+                    cropWinX = 0f,
+                    cropWinY = 0f,
+                    cropWinW = 1f,
+                    cropWinH = 1f,
                     contentOffsetXDp = px,
                     contentOffsetYDp = py
                 )
@@ -1120,14 +1130,6 @@ private fun BoxScope.MaskWidgetItem(
     val yDp = frame[1]
     val frameWidthDp = frame[2]
     val frameHeightDp = frame[3]
-    val winNorm = computeCropWindowNorm(
-        widget, frameWidthDp, frameHeightDp, baseWidth.toFloat(), baseHeight.toFloat(),
-        if (cropPreview) cropDraft else null
-    )
-    val winLeftDp = winNorm[0] * frameWidthDp
-    val winTopDp = winNorm[1] * frameHeightDp
-    val winWDp = (winNorm[2] * frameWidthDp).coerceAtLeast(1f)
-    val winHDp = (winNorm[3] * frameHeightDp).coerceAtLeast(1f)
 
     var livePanX by remember(widget.id) { mutableStateOf<Float?>(null) }
     var livePanY by remember(widget.id) { mutableStateOf<Float?>(null) }
@@ -1142,6 +1144,18 @@ private fun BoxScope.MaskWidgetItem(
     }
     val panX = if (cropPreview) (cropPanDraft?.getOrNull(0) ?: widget.contentOffsetXDp) else (livePanX ?: widget.contentOffsetXDp)
     val panY = if (cropPreview) (cropPanDraft?.getOrNull(1) ?: widget.contentOffsetYDp) else (livePanY ?: widget.contentOffsetYDp)
+    val winNorm = if (cropPreview && cropDraft != null) {
+        widgetCropToCanvasNorm(
+            cropDraft, widget, frameWidthDp, frameHeightDp,
+            baseWidth.toFloat(), baseHeight.toFloat(), panX, panY
+        )
+    } else {
+        computeCropWindowNorm(widget, frameWidthDp, frameHeightDp, baseWidth.toFloat(), baseHeight.toFloat())
+    }
+    val winLeftDp = winNorm[0] * frameWidthDp
+    val winTopDp = winNorm[1] * frameHeightDp
+    val winWDp = (winNorm[2] * frameWidthDp).coerceAtLeast(1f)
+    val winHDp = (winNorm[3] * frameHeightDp).coerceAtLeast(1f)
     val transform = computeWidgetTransform(
         baseW = baseWidth.toFloat(),
         baseH = baseHeight.toFloat(),
@@ -1505,7 +1519,15 @@ private fun CropWindowOverlay(
     val cosR = cos(rad).toFloat()
     val sinR = sin(rad).toFloat()
 
-    val winNorm = computeCropWindowNorm(widget, canvasW, canvasH, contentW, contentH, draft)
+    val winNorm = if (draft != null) {
+        widgetCropToCanvasNorm(
+            draft, widget, canvasW, canvasH, contentW, contentH,
+            panDraft?.getOrNull(0) ?: widget.contentOffsetXDp,
+            panDraft?.getOrNull(1) ?: widget.contentOffsetYDp
+        )
+    } else {
+        computeCropWindowNorm(widget, canvasW, canvasH, contentW, contentH)
+    }
     val winXdp = winNorm[0] * canvasW
     val winYdp = winNorm[1] * canvasH
     val winWdp = winNorm[2] * canvasW
@@ -1551,10 +1573,29 @@ private fun CropWindowOverlay(
                     val frameCx = cX + cW / 2f
                     val frameCy = cY + cH / 2f
 
-                    val initNorm = computeCropWindowNorm(latestWidget, cW, cH, contentW, contentH, latestDraft)
-                    var curWin = floatArrayOf(initNorm[0] * cW, initNorm[1] * cH, initNorm[2] * cW, initNorm[3] * cH)
                     var curPanX = latestPan?.getOrNull(0) ?: latestWidget.contentOffsetXDp
                     var curPanY = latestPan?.getOrNull(1) ?: latestWidget.contentOffsetYDp
+                    val initU = latestDraft ?: currentWidgetCropNorm(latestWidget, cW, cH, contentW, contentH)
+                    var curWidgetCrop = initU.copyOf()
+                    fun widgetWinPx(u: FloatArray): FloatArray {
+                        val n = widgetCropToCanvasNorm(u, latestWidget, cW, cH, contentW, contentH, curPanX, curPanY)
+                        return floatArrayOf(n[0] * cW, n[1] * cH, n[2] * cW, n[3] * cH)
+                    }
+                    var curWin = widgetWinPx(curWidgetCrop)
+                    val gestureT = computeWidgetTransform(
+                        baseW = contentW,
+                        baseH = contentH,
+                        frameW = cW,
+                        frameH = cH,
+                        scaleContent = latestWidget.scaleContent,
+                        maskZoom = latestWidget.maskZoom,
+                        panXDp = curPanX,
+                        panYDp = curPanY
+                    )
+                    val uScale = (contentW * gestureT.scaleX).coerceAtLeast(1f)
+                    val vScale = (contentH * gestureT.scaleY).coerceAtLeast(1f)
+                    val minU = (14f / uScale).coerceIn(0.001f, 0.5f)
+                    val minV = (14f / vScale).coerceIn(0.001f, 0.5f)
 
                     // 4 window corners in SCREEN space (identical math to rotated draw box).
                     fun localToScreen(lx: Float, ly: Float): Offset {
@@ -1625,9 +1666,7 @@ private fun CropWindowOverlay(
                     }
 
                     var mode = hitMode()
-                    val minW = minOf(14f, cW * 0.5f).coerceAtLeast(4f)
-                    val minH = minOf(14f, cH * 0.5f).coerceAtLeast(4f)
-                    val startWin = floatArrayOf(curWin[0], curWin[1], curWin[2], curWin[3])
+                    val startU = curWidgetCrop.copyOf()
                     var panStartX = curPanX
                     var panStartY = curPanY
                     var movedCanvas = false
@@ -1695,81 +1734,76 @@ private fun CropWindowOverlay(
 
                         when (mode) {
                             10 -> {
-                                val nx = (startWin[0] + tldx).coerceIn(0f, (cW - startWin[2]).coerceAtLeast(0f))
-                                val ny = (startWin[1] + tldy).coerceIn(0f, (cH - startWin[3]).coerceAtLeast(0f))
-                                curWin = floatArrayOf(nx, ny, startWin[2], startWin[3])
+                                val du = (if (latestWidget.flipX) -tldx else tldx) / uScale
+                                val dv = (if (latestWidget.flipY) -tldy else tldy) / vScale
+                                val nu = (startU[0] + du).coerceIn(0f, (1f - startU[2]).coerceAtLeast(0f))
+                                val nv = (startU[1] + dv).coerceIn(0f, (1f - startU[3]).coerceAtLeast(0f))
+                                curWidgetCrop = floatArrayOf(nu, nv, startU[2], startU[3])
+                                curWin = widgetWinPx(curWidgetCrop)
                                 movedWindow = true
-                                latestOnDraftChange(floatArrayOf(nx / cW, ny / cH, startWin[2] / cW, startWin[3] / cH))
+                                latestOnDraftChange(curWidgetCrop.copyOf())
                             }
                             in 2..5 -> {
                                 val k = mode - 2
-                                val l = startWin[0]; val t = startWin[1]
-                                val r = l + startWin[2]; val b = t + startWin[3]
+                                val du = (if (latestWidget.flipX) -tldx else tldx) / uScale
+                                val dv = (if (latestWidget.flipY) -tldy else tldy) / vScale
+                                val l = startU[0]; val t = startU[1]
+                                val r = l + startU[2]; val b = t + startU[3]
                                 val next = when (k) {
                                     0 -> {
-                                        val nl = (l + tldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
-                                        val nt = (t + tldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
-                                        floatArrayOf(nl, nt, (r - nl).coerceAtLeast(minW), (b - nt).coerceAtLeast(minH))
+                                        val nl = (l + du).coerceIn(0f, (r - minU).coerceAtLeast(0f))
+                                        val nt = (t + dv).coerceIn(0f, (b - minV).coerceAtLeast(0f))
+                                        floatArrayOf(nl, nt, (r - nl).coerceAtLeast(minU), (b - nt).coerceAtLeast(minV))
                                     }
                                     1 -> {
-                                        val nr = (r + tldx).coerceIn((l + minW).coerceAtMost(cW), cW)
-                                        val nt = (t + tldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
-                                        floatArrayOf(l, nt, (nr - l).coerceAtLeast(minW), (b - nt).coerceAtLeast(minH))
+                                        val nr = (r + du).coerceIn((l + minU).coerceAtMost(1f), 1f)
+                                        val nt = (t + dv).coerceIn(0f, (b - minV).coerceAtLeast(0f))
+                                        floatArrayOf(l, nt, (nr - l).coerceAtLeast(minU), (b - nt).coerceAtLeast(minV))
                                     }
                                     2 -> {
-                                        val nl = (l + tldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
-                                        val nb = (b + tldy).coerceIn((t + minH).coerceAtMost(cH), cH)
-                                        floatArrayOf(nl, t, (r - nl).coerceAtLeast(minW), (nb - t).coerceAtLeast(minH))
+                                        val nl = (l + du).coerceIn(0f, (r - minU).coerceAtLeast(0f))
+                                        val nb = (b + dv).coerceIn((t + minV).coerceAtMost(1f), 1f)
+                                        floatArrayOf(nl, t, (r - nl).coerceAtLeast(minU), (nb - t).coerceAtLeast(minV))
                                     }
                                     else -> {
-                                        val nr = (r + tldx).coerceIn((l + minW).coerceAtMost(cW), cW)
-                                        val nb = (b + tldy).coerceIn((t + minH).coerceAtMost(cH), cH)
-                                        floatArrayOf(l, t, (nr - l).coerceAtLeast(minW), (nb - t).coerceAtLeast(minH))
+                                        val nr = (r + du).coerceIn((l + minU).coerceAtMost(1f), 1f)
+                                        val nb = (b + dv).coerceIn((t + minV).coerceAtMost(1f), 1f)
+                                        floatArrayOf(l, t, (nr - l).coerceAtLeast(minU), (nb - t).coerceAtLeast(minV))
                                     }
                                 }
-                                curWin = next
+                                curWidgetCrop = next
+                                curWin = widgetWinPx(next)
                                 movedWindow = true
-                                latestOnDraftChange(
-                                    floatArrayOf(
-                                        (next[0] / cW).coerceIn(0f, 1f),
-                                        (next[1] / cH).coerceIn(0f, 1f),
-                                        (next[2] / cW).coerceIn(0f, 1f),
-                                        (next[3] / cH).coerceIn(0f, 1f)
-                                    )
-                                )
+                                latestOnDraftChange(next.copyOf())
                             }
                             in 6..9 -> {
                                 // Single-edge resize (6=Left, 7=Right, 8=Top, 9=Bottom); opposite edge pinned.
-                                val l = startWin[0]; val t = startWin[1]
-                                val r = l + startWin[2]; val b = t + startWin[3]
+                                val du = (if (latestWidget.flipX) -tldx else tldx) / uScale
+                                val dv = (if (latestWidget.flipY) -tldy else tldy) / vScale
+                                val l = startU[0]; val t = startU[1]
+                                val r = l + startU[2]; val b = t + startU[3]
                                 val next = when (mode) {
                                     6 -> {
-                                        val nl = (l + tldx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
-                                        floatArrayOf(nl, t, (r - nl).coerceAtLeast(minW), b - t)
+                                        val nl = (l + du).coerceIn(0f, (r - minU).coerceAtLeast(0f))
+                                        floatArrayOf(nl, t, (r - nl).coerceAtLeast(minU), b - t)
                                     }
                                     7 -> {
-                                        val nr = (r + tldx).coerceIn((l + minW).coerceAtMost(cW), cW)
-                                        floatArrayOf(l, t, (nr - l).coerceAtLeast(minW), b - t)
+                                        val nr = (r + du).coerceIn((l + minU).coerceAtMost(1f), 1f)
+                                        floatArrayOf(l, t, (nr - l).coerceAtLeast(minU), b - t)
                                     }
                                     8 -> {
-                                        val nt = (t + tldy).coerceIn(0f, (b - minH).coerceAtLeast(0f))
-                                        floatArrayOf(l, nt, r - l, (b - nt).coerceAtLeast(minH))
+                                        val nt = (t + dv).coerceIn(0f, (b - minV).coerceAtLeast(0f))
+                                        floatArrayOf(l, nt, r - l, (b - nt).coerceAtLeast(minV))
                                     }
                                     else -> {
-                                        val nb = (b + tldy).coerceIn((t + minH).coerceAtMost(cH), cH)
-                                        floatArrayOf(l, t, r - l, (nb - t).coerceAtLeast(minH))
+                                        val nb = (b + dv).coerceIn((t + minV).coerceAtMost(1f), 1f)
+                                        floatArrayOf(l, t, r - l, (nb - t).coerceAtLeast(minV))
                                     }
                                 }
-                                curWin = next
+                                curWidgetCrop = next
+                                curWin = widgetWinPx(next)
                                 movedWindow = true
-                                latestOnDraftChange(
-                                    floatArrayOf(
-                                        (next[0] / cW).coerceIn(0f, 1f),
-                                        (next[1] / cH).coerceIn(0f, 1f),
-                                        (next[2] / cW).coerceIn(0f, 1f),
-                                        (next[3] / cH).coerceIn(0f, 1f)
-                                    )
-                                )
+                                latestOnDraftChange(next.copyOf())
                             }
                             12 -> {
                                 val nx = (frameStartX + totalDxScreen).coerceIn(MIN_OFFSET_DP, MAX_OFFSET_DP)
@@ -2705,13 +2739,13 @@ private fun MaskEditorPanel(
                     // CROP TAB
                     0 -> {
                         Text(
-                            "What you see inside cyan is exactly what Apply saves. Drag big cyan corner circles to resize; cyan border moves window.",
+                            "Cyan window follows the widget picture: pan/zoom moves it with the text. Drag cyan corners/edges to resize; cyan border moves window.",
                             color = subtleText,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.sp,
                             maxLines = 3
                         )
-                        val curDraft = if (cropActive) cropDraft else computeCropWindowNorm(widget, dispW, dispH, contentSize.first, contentSize.second)
+                        val curDraft = if (cropActive) cropDraft else currentWidgetCropNorm(widget, dispW, dispH, contentSize.first, contentSize.second)
                         val d = curDraft ?: floatArrayOf(0f, 0f, 1f, 1f)
                         fun setDraft(next: FloatArray) {
                             if (!cropActive) onStartCrop()
@@ -2722,8 +2756,8 @@ private fun MaskEditorPanel(
                                 setDraft(floatArrayOf(0f, 0f, 1f, 1f))
                                 return
                             }
-                            val fwLocal = dispW.coerceAtLeast(1f)
-                            val fhLocal = dispH.coerceAtLeast(1f)
+                            val fwLocal = contentSize.first.coerceAtLeast(1f)
+                            val fhLocal = contentSize.second.coerceAtLeast(1f)
                             val minWN = (minOf(14f, fwLocal * 0.5f) / fwLocal).coerceIn(0.01f, 1f)
                             val minHN = (minOf(14f, fhLocal * 0.5f) / fhLocal).coerceIn(0.01f, 1f)
                             var hDp = minOf(fhLocal, fwLocal / targetRatio).coerceAtLeast(14f)
@@ -2785,7 +2819,7 @@ private fun MaskEditorPanel(
                             ActionChip("Open crop window", icon = Icons.Filled.Crop, active = true) { onStartCrop() }
                         }
                         Text(
-                            "Window ${(d[2] * 100).roundToInt()}% \u00D7 ${(d[3] * 100).roundToInt()}% of canvas (${(d[2] * dispW).roundToInt()}\u00D7${(d[3] * dispH).roundToInt()}dp) \u00B7 Two-finger drag pans widget",
+                            "Window ${(d[2] * 100).roundToInt()}% \u00D7 ${(d[3] * 100).roundToInt()}% of widget (${(d[2] * contentSize.first).roundToInt()}\u00D7${(d[3] * contentSize.second).roundToInt()}dp) \u00B7 Follows widget pan/zoom",
                             color = activeGreen,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 9.sp

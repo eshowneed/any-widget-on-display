@@ -76,9 +76,110 @@ private fun sanitizeWindowNorm(
 }
 
 /**
+ * Maps a widget-picture-space crop [u, v, uw, uh] (normalized over the widget's base size)
+ * to the matching hide-only window on the canvas frame, normalized over [frameW, frameH].
+ * Because it uses the widget's current transform, the window moves and scales with the
+ * widget picture whenever pan or zoom changes, and is clipped to the canvas bounds.
+ */
+fun widgetCropToCanvasNorm(
+    widgetCrop: FloatArray,
+    widget: MaskWidget,
+    frameW: Float,
+    frameH: Float,
+    baseW: Float,
+    baseH: Float,
+    panXDp: Float = widget.contentOffsetXDp,
+    panYDp: Float = widget.contentOffsetYDp
+): FloatArray {
+    val fw = frameW.coerceAtLeast(1f)
+    val fh = frameH.coerceAtLeast(1f)
+    val bw = baseW.coerceAtLeast(1f)
+    val bh = baseH.coerceAtLeast(1f)
+    val t = computeWidgetTransform(
+        baseW = bw,
+        baseH = bh,
+        frameW = fw,
+        frameH = fh,
+        scaleContent = widget.scaleContent,
+        maskZoom = widget.maskZoom,
+        panXDp = panXDp,
+        panYDp = panYDp
+    )
+    val u0 = widgetCrop[0].coerceIn(0f, 1f)
+    val v0 = widgetCrop[1].coerceIn(0f, 1f)
+    val uw = widgetCrop[2].coerceIn(0.001f, (1f - u0).coerceAtLeast(0.001f))
+    val vh = widgetCrop[3].coerceIn(0.001f, (1f - v0).coerceAtLeast(0.001f))
+    // Flip mirrors the picture inside its transformed box; mirror the normalized region too.
+    val du0 = (if (widget.flipX) 1f - u0 - uw else u0).coerceIn(0f, 1f)
+    val dv0 = (if (widget.flipY) 1f - v0 - vh else v0).coerceIn(0f, 1f)
+    val cl = (t.translationXDp + du0 * bw * t.scaleX).coerceIn(0f, fw)
+    val ct = (t.translationYDp + dv0 * bh * t.scaleY).coerceIn(0f, fh)
+    val cr = (t.translationXDp + (du0 + uw) * bw * t.scaleX).coerceIn(cl, fw)
+    val cb = (t.translationYDp + (dv0 + vh) * bh * t.scaleY).coerceIn(ct, fh)
+    return sanitizeWindowNorm(cl / fw, ct / fh, (cr - cl) / fw, (cb - ct) / fh, fw, fh)
+}
+
+/** Inverse of [widgetCropToCanvasNorm]: converts a canvas window into a widget-picture crop. */
+fun canvasToWidgetCropNorm(
+    canvasNorm: FloatArray,
+    widget: MaskWidget,
+    frameW: Float,
+    frameH: Float,
+    baseW: Float,
+    baseH: Float,
+    panXDp: Float = widget.contentOffsetXDp,
+    panYDp: Float = widget.contentOffsetYDp
+): FloatArray {
+    val fw = frameW.coerceAtLeast(1f)
+    val fh = frameH.coerceAtLeast(1f)
+    val bw = baseW.coerceAtLeast(1f)
+    val bh = baseH.coerceAtLeast(1f)
+    val t = computeWidgetTransform(
+        baseW = bw,
+        baseH = bh,
+        frameW = fw,
+        frameH = fh,
+        scaleContent = widget.scaleContent,
+        maskZoom = widget.maskZoom,
+        panXDp = panXDp,
+        panYDp = panYDp
+    )
+    val cl = canvasNorm[0].coerceIn(0f, 1f) * fw
+    val ct = canvasNorm[1].coerceIn(0f, 1f) * fh
+    val cr = (canvasNorm[0] + canvasNorm[2]).coerceIn(0f, 1f) * fw
+    val cb = (canvasNorm[1] + canvasNorm[3]).coerceIn(0f, 1f) * fh
+    val du0 = ((cl - t.translationXDp) / (bw * t.scaleX)).coerceIn(0f, 1f)
+    val dv0 = ((ct - t.translationYDp) / (bh * t.scaleY)).coerceIn(0f, 1f)
+    val du1 = ((cr - t.translationXDp) / (bw * t.scaleX)).coerceIn(du0, 1f)
+    val dv1 = ((cb - t.translationYDp) / (bh * t.scaleY)).coerceIn(dv0, 1f)
+    val u0 = if (widget.flipX) 1f - du1 else du0
+    val v0 = if (widget.flipY) 1f - dv1 else dv0
+    return floatArrayOf(u0, v0, (du1 - du0).coerceAtLeast(0.001f), (dv1 - dv0).coerceAtLeast(0.001f))
+}
+
+/** Current crop in widget-picture-space coordinates, for any saved crop model. */
+fun currentWidgetCropNorm(
+    widget: MaskWidget,
+    frameW: Float,
+    frameH: Float,
+    baseW: Float,
+    baseH: Float
+): FloatArray =
+    if (widget.cropModel == 3) {
+        floatArrayOf(widget.cropX, widget.cropY, widget.cropWidth, widget.cropHeight)
+    } else {
+        canvasToWidgetCropNorm(
+            computeCropWindowNorm(widget, frameW, frameH, baseW, baseH),
+            widget, frameW, frameH, baseW, baseH
+        )
+    }
+
+/**
  * Resolved crop window on the canvas in normalized frame coords [x, y, w, h] (inside 0..1).
- * - overrideNorm (live crop draft) wins when non-null.
- * - cropModel >= 2 uses cropWin* directly.
+ * - overrideNorm (canvas-space override, used by previews) wins when non-null.
+ * - cropModel == 3 uses widget-picture-space cropX/Y/Width/Height, mapped through the
+ *   widget's current transform so hiding follows the widget picture.
+ * - cropModel == 2 uses cropWin* directly (canvas-space hide-only window).
  * - cropModel < 2 (legacy saves): converts the legacy widget-relative crop region into a
  *   canvas window around that region on the base-placed widget, so old crops switch to
  *   hide-only immediately with no zoom-to-fit and no repositioning of the widget.
@@ -95,6 +196,12 @@ fun computeCropWindowNorm(
     val fh = frameH.coerceAtLeast(1f)
     if (overrideNorm != null && overrideNorm.size >= 4) {
         return sanitizeWindowNorm(overrideNorm[0], overrideNorm[1], overrideNorm[2], overrideNorm[3], fw, fh)
+    }
+    if (widget.cropModel == 3) {
+        return widgetCropToCanvasNorm(
+            floatArrayOf(widget.cropX, widget.cropY, widget.cropWidth, widget.cropHeight),
+            widget, fw, fh, baseW, baseH
+        )
     }
     if (widget.cropModel >= 2) {
         return sanitizeWindowNorm(widget.cropWinX, widget.cropWinY, widget.cropWinW, widget.cropWinH, fw, fh)
