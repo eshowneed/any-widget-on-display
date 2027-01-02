@@ -319,6 +319,21 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
     private val originalImageTints = WeakHashMap<ImageView, ColorStateList?>()
     private val originalImageTintModes = WeakHashMap<ImageView, PorterDuff.Mode?>()
 
+    init {
+        enforceNoPadding()
+    }
+
+    private fun enforceNoPadding() {
+        if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
+            setPadding(0, 0, 0, 0)
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        enforceNoPadding()
+        super.onLayout(changed, left, top, right, bottom)
+    }
+
     fun setStyle(backgroundMode: Int, whiteText: Boolean, backgroundColorArgb: Int? = null, textColorArgb: Int? = null) {
         val mode = backgroundMode.coerceIn(0, 2)
         if (styleInitialized && styleBackgroundMode == mode && styleWhiteText == whiteText &&
