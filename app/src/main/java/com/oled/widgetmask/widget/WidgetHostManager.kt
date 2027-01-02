@@ -320,6 +320,7 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
     private val originalTextColors = WeakHashMap<TextView, ColorStateList>()
     private val originalImageTints = WeakHashMap<ImageView, ColorStateList?>()
     private val originalImageTintModes = WeakHashMap<ImageView, PorterDuff.Mode?>()
+    private var layoutLogged = false
 
     init {
         enforceNoPadding()
@@ -335,6 +336,46 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
         enforceNoPadding()
         super.onLayout(changed, left, top, right, bottom)
         alignInflatedRootToOrigin()
+        if (!layoutLogged && width > 0 && height > 0) {
+            layoutLogged = true
+            post { runCatching { DebugLog.log("layout", describeLayoutTree()) } }
+        }
+    }
+
+    /** One-time diagnostic dump of this host view's actual laid-out tree (dp units). */
+    private fun describeLayoutTree(): String {
+        val d = resources.displayMetrics.density.coerceAtLeast(0.01f)
+        val info = appWidgetInfo
+        val sb = StringBuilder()
+        sb.append("widget id=$appWidgetId provider=${info?.provider?.flattenToShortString()} ")
+        sb.append("infoMin=${info?.minWidth}x${info?.minHeight}dp ")
+        sb.append("host=${width / d}x${height / d}dp min=${minimumWidth / d}x${minimumHeight / d}dp ")
+        sb.append("hostPad=${paddingLeft / d},${paddingTop / d},${paddingRight / d},${paddingBottom / d}\n")
+        appendViewTree(this, 0, d, sb)
+        return sb.toString()
+    }
+
+    private fun appendViewTree(v: View, depth: Int, d: Float, sb: StringBuilder) {
+        val indent = "  ".repeat(depth)
+        val bgPad = v.background?.let { bg ->
+            val r = android.graphics.Rect()
+            if (bg.getPadding(r)) " bgPad=${r.left / d},${r.top / d},${r.right / d},${r.bottom / d}" else ""
+        } ?: ""
+        val lp = v.layoutParams
+        val lpInfo = when (lp) {
+            is FrameLayout.LayoutParams -> " lpGrav=${lp.gravity} lpMarg=${lp.leftMargin / d},${lp.topMargin / d}"
+            else -> ""
+        }
+        sb.append(indent).append(v.javaClass.simpleName)
+            .append(" vis=").append(v.visibility)
+            .append(" LTHW=").append((v.left / d).toInt()).append(',').append((v.top / d).toInt())
+            .append(',').append((v.width / d).toInt()).append(',').append((v.height / d).toInt()).append("dp")
+            .append(" pad=").append((v.paddingLeft / d).toInt()).append(',').append((v.paddingTop / d).toInt())
+            .append(',').append((v.paddingRight / d).toInt()).append(',').append((v.paddingBottom / d).toInt())
+            .append(bgPad).append(lpInfo).append('\n')
+        if (v is ViewGroup && depth < 5) {
+            for (i in 0 until minOf(v.childCount, 10)) appendViewTree(v.getChildAt(i), depth + 1, d, sb)
+        }
     }
 
     /**

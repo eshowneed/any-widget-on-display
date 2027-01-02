@@ -494,6 +494,13 @@ private fun MaskScreen(
         val uc = currentWidgetCropNorm(cur, fw, fh, bw.toFloat(), bh.toFloat())
         val px = cur.contentOffsetXDp
         val py = cur.contentOffsetYDp
+        val wc = widgetCropToCanvasNorm(uc, cur, fw, fh, bw.toFloat(), bh.toFloat(), px, py)
+        com.oled.widgetmask.util.DebugLog.log(
+            "crop",
+            "start id=${cur.appWidgetId} model=${cur.cropModel} frame=${fw}x${fh} native=${bw}x${bh} " +
+                "zoom=${cur.maskZoom} scaleContent=${cur.scaleContent} pan=$px,$py " +
+                "u=${uc[0]},${uc[1]},${uc[2]},${uc[3]} canvasWin=${wc[0]},${wc[1]},${wc[2]},${wc[3]}"
+        )
         // One-time lossless migration from older canvas-space crops: keep the exact same
         // visible pixels at current pan/zoom, but store in widget-picture space so hiding
         // follows the widget from now on (mask, overlay, and card previews stay in sync).
