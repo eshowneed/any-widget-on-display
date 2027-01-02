@@ -12,9 +12,11 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.RemoteViews
 import android.widget.TextView
@@ -332,6 +334,42 @@ private class MaskAppWidgetHostView(context: Context) : AppWidgetHostView(contex
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         enforceNoPadding()
         super.onLayout(changed, left, top, right, bottom)
+        alignInflatedRootToOrigin()
+    }
+
+    /**
+     * Align the inflated RemoteViews root to (0,0) of the host view so the widget picture
+     * starts at the same origin as crop/canvas math. Providers such as Salatuk/Weawow add
+     * their own left/top padding, positive margins, or centering gravity on their root view,
+     * which leaves a black strip inside the left edge of the crop window even after the host
+     * view's own default padding is removed. Only clears those origin offsets; never resizes
+     * or repositions the provider's children, and only requests layout when something changed.
+     */
+    private fun alignInflatedRootToOrigin() {
+        val root = getChildAt(0) ?: return
+        var changed = false
+        val lp = root.layoutParams
+        if (lp is FrameLayout.LayoutParams) {
+            val centeredOrEnd = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL or
+                Gravity.END or Gravity.RIGHT or Gravity.BOTTOM
+            if ((lp.gravity and centeredOrEnd) != 0) {
+                lp.gravity = Gravity.TOP or Gravity.START
+                changed = true
+            }
+            if (lp.leftMargin > 0 || lp.topMargin > 0) {
+                lp.leftMargin = 0
+                lp.topMargin = 0
+                changed = true
+            }
+            if (changed) root.layoutParams = lp
+        }
+        if (root.paddingLeft > 0 || root.paddingTop > 0) {
+            root.setPadding(0, 0, root.paddingRight, root.paddingBottom)
+            changed = true
+        }
+        // requestLayout() during onLayout is deferred to the next frame; guarded so it fires
+        // only once per RemoteViews inflate/update, never in a loop.
+        if (changed) post { requestLayout() }
     }
 
     fun setStyle(backgroundMode: Int, whiteText: Boolean, backgroundColorArgb: Int? = null, textColorArgb: Int? = null) {
