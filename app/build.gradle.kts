@@ -11,8 +11,8 @@ android {
         applicationId = "com.oled.widgetmask"
         minSdk = 24
         targetSdk = 34
-        versionCode = 59
-        versionName = "1.45-widget-space-crop"
+        versionCode = 60
+        versionName = "1.46-hostview-padding-align"
 
         vectorDrawables {
             useSupportLibrary = true

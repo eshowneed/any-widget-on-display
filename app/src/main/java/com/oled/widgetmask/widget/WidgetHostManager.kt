@@ -215,6 +215,11 @@ class WidgetHostManager(private val context: Context) {
     fun createHostView(info: AppWidgetProviderInfo, appWidgetId: Int, widthDp: Int, heightDp: Int): AppWidgetHostView {
         val view = host.createView(context, appWidgetId, info)
         view.setAppWidget(appWidgetId, info)
+        // AppWidgetHostView adds default padding (historically 8dp) which insets RemoteViews content
+        // inside our fixed base box and creates a left/top gap ("black cover" inside crop window).
+        // Remove it so widget content origin aligns with the canvas/crop coordinate origin.
+        // This is the deep fix for content-position mismatch; crop model (v59 model 3) stays unchanged.
+        view.setPadding(0, 0, 0, 0)
         view.layoutDirection = View.LAYOUT_DIRECTION_LTR
 
         // Size: provide both min and max options in dp.
